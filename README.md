@@ -62,6 +62,7 @@ No key? No problem. With `edge-tts` missing, renders fall back to script-aligned
 | Script tab | same | Hook / beats / payoff, the research sources actually used |
 | Publish tab | same | Multi-platform queueing, caption editing, next-slot or immediate |
 | Slideshow studio | `/app/slideshows/new` | Text + image prompts → narrated carousel with progress bar |
+| Map documentaries (long-form) | `/app/channels/[id]` → generate | 2–8 minute chaptered map video: per-chapter narration, per-chapter camera, chapter cards, progress strip |
 | Approval queue | `/app/queue` | Approve, edit caption inline, skip, publish now, retry failed |
 | Calendar | `/app/calendar` | Month grid of scheduled + published posts by platform |
 | Analytics | `/app/analytics` | Views/likes/engagement, 14-day chart, per-platform, per-channel |
@@ -94,6 +95,8 @@ src/
     llm.ts        Groq · Gemini · OpenRouter (all free tier) + fallback
     script.ts     prompt + deterministic local writer
     tts.ts        edge-tts (word boundaries) → Piper → silent fallback
+    longform.ts   chaptered documentaries: chapter scripts, per-chapter voice,
+                  joined track, scene timings for the map renderer
     captions.ts   ASS builder: karaoke word highlight, slideshow captions
     broll.ts      Pexels / Pixabay download → bundled CC0 plates
     render.ts     two-pass FFmpeg: Ken Burns clips → xfade + ASS + audio mix
@@ -135,6 +138,36 @@ A `maps` niche renders **real animated maps** instead of stock B-roll:
 - Scene selection: `src/lib/maps.ts` matches the topic against a gazetteer built from the same GeoJSON, plus hand-tuned set pieces (Darién Gap, Suez, the Berlin Wall) with their own camera, route and label.
 
 Try: **New channel → Geography & Maps → Generate "The Darién Gap"**.
+
+### Long-form map documentaries (2–8 minutes)
+
+A 30-second short is one camera move. A five-minute map video is not — it is a
+sequence of chapters, each with its own geography, its own camera path and its
+own block of narration. Set a map channel's **target length to 120 seconds or
+more** and the pipeline switches to documentary mode:
+
+- **Chapters, not beats.** `src/lib/longform.ts` ships authored chapter sets
+  (the Hindi *India* set: shape of the country → Himalaya → monsoon → Thar →
+  the Gangetic plain → Deccan → Western Ghats → Siliguri Corridor → coast →
+  islands → why the map explains the history). No LLM key is involved, so the
+  pacing and the facts are fixed and reviewable.
+- **Each chapter is voiced separately**, so edge-tts gives a real duration for
+  every chapter. They are joined with a short breath into one track, and the
+  word timings are shifted by each chapter's offset.
+- **The map follows the narration, not a guess.** The measured chapter starts
+  become a storyboard (`scripts/map_anim.py --storyboard`): scene boundaries,
+  per-scene camera ease, focus countries, routes, pins and labels. Chapter
+  titles and numbers sit top-left, and a thin strip at the bottom tracks the
+  whole video's progress.
+- **Everything downstream is unchanged** — Devanagari captions, ducked music,
+  Studio re-renders, scheduling, publishing.
+
+```bash
+npx tsx scripts/render-doc.ts "भारत का भूगोल" 300   # 5-minute Hindi India map film
+```
+
+Roughly 12–20 minutes on 4 cores for a 5-minute film, almost all of it map
+frame drawing.
 
 
 ### Non-Latin scripts (Hindi, Bengali, Tamil, Arabic, Thai…)
@@ -318,7 +351,8 @@ npm run build     # production build
 - **Reddit** blocks datacenter IPs on the public JSON endpoint; a free OAuth app (`REDDIT_CLIENT_ID`/`SECRET`) makes it reliable.
 - **Captions** use bundled DejaVu/Liberation fonts. Upload a custom font for Studio tier is a UI stub, not implemented.
 - **Credit accounting** is intentionally simple (charge up-front, refund on failure); there is no hourly rate limiting.
-- Renders are CPU-bound: roughly 2× realtime on 4 cores.
+- Renders are CPU-bound: roughly 2× realtime on 4 cores; a 5-minute map documentary takes 12–20 minutes because every frame is drawn in Pillow.
+- **Long-form documentaries are authored chapter sets**, not generated prose. Adding a series means adding a chapter set (title, narration, camera scene) in `src/lib/longform.ts`; the pipeline does the timing, voice and render automatically.
 
 ---
 

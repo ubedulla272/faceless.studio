@@ -168,7 +168,7 @@ export async function renderVideo(input: RenderInput): Promise<RenderOutput> {
     outName,
   );
 
-  await run("ffmpeg", args, { cwd: workDir, timeout: 300_000, maxBuffer: 1024 * 1024 * 16 });
+  await run("ffmpeg", args, { cwd: workDir, timeout: Math.round(Math.min(2_000_000_000, Math.max(300_000, total * 8_000))), maxBuffer: 1024 * 1024 * 16 });
   onProgress?.(82, "Video encoded");
 
   const videoPath = path.join(workDir, outName);
@@ -333,7 +333,7 @@ export async function renderOver(opts: {
     "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
     "-movflags", "+faststart", outName,
   );
-  await run("ffmpeg", args, { cwd: workDir, timeout: 300_000, maxBuffer: 1024 * 1024 * 16 });
+  await run("ffmpeg", args, { cwd: workDir, timeout: Math.round(Math.min(2_000_000_000, Math.max(300_000, total * 8_000))), maxBuffer: 1024 * 1024 * 16 });
 
   const videoPath = path.join(workDir, outName);
   const thumbPath = path.join(workDir, "thumb.jpg");

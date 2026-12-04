@@ -103,12 +103,33 @@ async function main() {
     },
   });
 
+  // Long-form map channel: 5-minute Hindi documentaries. The seed creates the
+  // channel; `npm run doc` renders the India film (map frames are slow, so it
+  // is a separate command rather than part of the seed run).
+  const atlasHi = await prisma.channel.create({
+    data: {
+      userId: user.id,
+      name: "Atlas हिंदी",
+      handle: "@atlashindi",
+      nicheKey: "maps",
+      nichePrompt: "भारत का भूगोल और नक्शे की कहानियाँ, पाँच मिनट के एपिसोड में।",
+      stylePreset: "tech",
+      voiceId: "hi-IN-SwaraNeural",
+      language: "hi-IN",
+      captionStyle: "bold-yellow",
+      musicTrack: "ambient-focus",
+      targetSeconds: 300,
+      platforms: "youtube",
+    },
+  });
+
   console.log("→ creating schedules");
   await prisma.schedule.createMany({
     data: [
       { userId: user.id, channelId: money.id, daysOfWeek: "1,2,3,4,5", timesUtc: "13:00,21:00", timezone: "America/New_York", platforms: "youtube,instagram,tiktok" },
       { userId: user.id, channelId: stoic.id, daysOfWeek: "2,4,6", timesUtc: "15:30", timezone: "Europe/London", platforms: "youtube,x,threads" },
       { userId: user.id, channelId: mind.id, daysOfWeek: "1,3,5,0", timesUtc: "17:00", timezone: "America/Los_Angeles", platforms: "instagram,tiktok,youtube" },
+      { userId: user.id, channelId: atlasHi.id, daysOfWeek: "6", timesUtc: "12:00", timezone: "Asia/Kolkata", platforms: "youtube" },
     ],
   });
 

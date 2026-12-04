@@ -101,6 +101,7 @@ const SET_PIECES: {
 export type MapScene = {
   focus: string;
   pin?: string;
+  pins?: { at: string; label?: string }[];
   center: [number, number];
   span: number;
   route?: string;
@@ -166,4 +167,32 @@ export async function renderMapClip(opts: {
   if (opts.scene.label) args.push("--label", opts.scene.label);
   await run(process.env.PYTHON_BIN || "python3", args, { timeout: 300_000, maxBuffer: 1024 * 1024 * 8 });
   return { path: out, durationSec: opts.durationSec };
+}
+
+/**
+ * Long-form map video: one storyboard, many chapters. Each scene carries its
+ * own camera, focus country, markers and title; the renderer plays them in
+ * order and hard-cuts between them, the way a real map documentary does.
+ */
+export async function renderMapStoryboard(opts: {
+  workDir: string;
+  storyboard: Record<string, unknown>;
+  palette?: "atlas" | "paper";
+  outName?: string;
+  timeoutMs?: number;
+}): Promise<{ path: string }> {
+  const out = path.join(opts.workDir, opts.outName || "map-story.mp4");
+  const boardPath = path.join(opts.workDir, "storyboard.json");
+  await fs.writeFile(boardPath, JSON.stringify(opts.storyboard), "utf8");
+  await run(
+    process.env.PYTHON_BIN || "python3",
+    [
+      path.join(PATHS.root, "scripts", "map_anim.py"),
+      "--out", out,
+      "--storyboard", boardPath,
+      "--palette", opts.palette || "atlas",
+    ],
+    { timeout: Math.round(Math.min(opts.timeoutMs || 1_800_000, 2_000_000_000)), maxBuffer: 1024 * 1024 * 8 },
+  );
+  return { path: out };
 }

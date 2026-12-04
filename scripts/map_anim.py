@@ -39,7 +39,7 @@ def pick_font(text, size, bold=True):
     return ImageFont.truetype(FONT_BOLD if bold else FONT_REG, size)
 
 PALETTES = {
-    "atlas": dict(ocean=(7, 13, 21), land=(26, 41, 54), edge=(70, 98, 116), focus=(47, 72, 90),
+    "atlas": dict(ocean=(6, 12, 20), land=(29, 45, 59), edge=(82, 112, 131), focus=(56, 84, 104),
                   grid=(30, 48, 62), accent=(200, 247, 81), text=(244, 248, 252),
                   warn=(255, 104, 84)),
     "paper": dict(ocean=(242, 240, 234), land=(222, 217, 204), edge=(150, 146, 136), focus=(206, 198, 180),
@@ -198,6 +198,7 @@ def visible(ring_bbox, cam):
 
 
 def render(args):
+    """Single-scene clip (legacy flags)."""
     pal = PALETTES[args.palette]
     countries = load_countries(GEO)
     focus = set((args.focus or "").split(",")) - {""}
@@ -332,6 +333,254 @@ def render(args):
     print(f"map clip: {args.out}")
 
 
+
+# ---------------------------------------------------------------- storyboard
+
+def ease_io(t):
+    t = max(0.0, min(1.0, t))
+    return t * t * (3 - 2 * t)
+
+
+def parse_points(spec):
+    """'lat,lon;lat,lon;...' -> [(lon,lat), ...]"""
+    pts = []
+    for chunk in (spec or "").split(";"):
+        chunk = chunk.strip()
+        if not chunk:
+            continue
+        lat, lon = [float(v) for v in chunk.split(",")]
+        pts.append((lon, lat))
+    return pts
+
+
+def dashed_path(draw, pts, progress, color, width=7, dash=26, gap=16):
+    """Dashes along a polyline, revealed up to `progress` of its length."""
+    if len(pts) < 2:
+        return
+    segs = [math.dist(pts[i], pts[i + 1]) for i in range(len(pts) - 1)]
+    total = sum(segs)
+    if total <= 0:
+        return
+    end = total * max(0.0, min(1.0, progress))
+    walked = 0.0
+    phase = 0.0  # distance into current dash/gap cycle
+    for i, seg in enumerate(segs):
+        if walked >= end:
+            break
+        a, b = pts[i], pts[i + 1]
+        take = min(seg, end - walked)
+        step = 2.0
+        d = 0.0
+        while d < take:
+            nxt = min(take, d + step)
+            p0 = _along(a, b, d / seg)
+            p1 = _along(a, b, nxt / seg)
+            if phase < dash:
+                draw.line([p0, p1], fill=color, width=width)
+            phase = (phase + (nxt - d)) % (dash + gap)
+            d = nxt
+        walked += seg
+
+
+def _along(a, b, u):
+    return (a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u)
+
+
+def fit_text(draw, text, font, max_width):
+    """Shrink a label until it fits the frame width."""
+    if not text:
+        return text, font
+    size = font.size
+    while draw.textlength(text, font=font) > max_width and size > 18:
+        size -= 2
+        font = ImageFont.truetype(font.path, size) if hasattr(font, "path") else font
+    return text, font
+
+
+def draw_chip(draw, xy, text, font, pal, accent=None, pad=(18, 12)):
+    tw = draw.textlength(text, font=font)
+    th = font.size + 8
+    x, y = xy
+    x = max(24, min(W - tw - pad[0] * 2 - 24, x))
+    y = max(24, min(H - th - pad[1] * 2 - 24, y))
+    draw.rounded_rectangle([x, y, x + tw + pad[0] * 2, y + th + pad[1] * 2], radius=14,
+                           fill=pal["ocean"] + (228,), outline=(accent or pal["warn"]) + (255,), width=2)
+    draw.text((x + pad[0], y + pad[1]), text, font=font, fill=pal["text"] + (255,))
+    return (x, y, x + tw + pad[0] * 2, y + th + pad[1] * 2)
+
+
+def scene_camera(scene, u, index):
+    """Camera path inside one scene: wide establishing push, then a slow drift."""
+    cen = scene.get("center") or [20.0, 78.0]
+    span = float(scene.get("span") or 12)
+    frm = scene.get("from")
+    if frm:
+        f_lat, f_lon = frm.get("center", [cen[0] - span * 0.3, cen[1] - span * 0.45])
+        f_span = float(frm.get("span", span * 2.6))
+    else:
+        # gentle lift from a slightly wider, offset view
+        f_lat = cen[0] - span * 0.10
+        f_lon = cen[1] - span * 0.18
+        f_span = span * 1.75
+    if index == 0 and not frm:
+        f_lat, f_lon, f_span = 12.0, 30.0, 120.0
+    move = 0.72
+    drift = max(0.0, (u - move) / max(1e-6, 1 - move))
+    k = ease_io(u / move) if u < move else 1.0
+    lat = lerp(f_lat, cen[0], k)
+    lon = lerp(f_lon, cen[1], k)
+    sp = math.exp(lerp(math.log(max(0.5, f_span)), math.log(span), k))
+    if u >= move:
+        side = 1 if index % 2 == 0 else -1
+        sp *= 1 - 0.05 * ease_io(drift)
+        lon += side * span * 0.05 * ease_io(drift)
+        lat += span * 0.02 * ease_io(drift) if index % 3 == 0 else 0
+    return Camera(lat, lon, sp)
+
+
+def render_storyboard(args):
+    pal = PALETTES[args.palette]
+    countries = load_countries(GEO)
+    with open(args.storyboard, encoding="utf-8") as f:
+        board = json.load(f)
+    scenes = board["scenes"]
+    duration = float(board.get("duration") or args.duration)
+    fps = int(board.get("fps") or args.fps)
+    n = int(round(duration * fps))
+
+    os.makedirs(os.path.dirname(args.out) or ".", exist_ok=True)
+    tmp = args.out.replace(".mp4", ".frames")
+    os.makedirs(tmp, exist_ok=True)
+
+    f_scale = ImageFont.truetype(FONT_REG, 26)
+    f_chap_no = pick_font("१", 30)
+    f_title_cache = {}
+
+    def title_font(text, size=40):
+        key = (text, size)
+        if key not in f_title_cache:
+            f_title_cache[key] = pick_font(text, size)
+        return f_title_cache[key]
+
+    def scene_at(t):
+        for i, sc in enumerate(scenes):
+            if t < sc["end"] or i == len(scenes) - 1:
+                return i, sc
+        return len(scenes) - 1, scenes[-1]
+
+    for i in range(n):
+        t = i / fps
+        idx, sc = scene_at(t)
+        dur = max(0.1, sc["end"] - sc["start"])
+        u = min(1.0, max(0.0, (t - sc["start"]) / dur))
+        cam = scene_camera(sc, u, idx)
+        img = Image.new("RGB", (W, H), pal["ocean"])
+        draw = ImageDraw.Draw(img, "RGBA")
+        draw_graticule(draw, cam, pal)
+
+        focus = set((sc.get("focus") or "").split(",")) - {""}
+        for c in countries:
+            if not visible(c["bbox"], cam):
+                continue
+            poly = screen_polygon(cam, c["ring"])
+            if not poly:
+                continue
+            if c["iso"] in focus:
+                draw.polygon(poly, fill=pal["focus"] + (255,), outline=pal["accent"] + (255,))
+                draw.line(poly + [poly[0]], fill=pal["accent"] + (255,), width=3)
+            else:
+                draw.polygon(poly, fill=pal["land"] + (255,), outline=pal["edge"] + (170,))
+
+        # route reveal: 18%..62% of the scene
+        route_pts = parse_points(sc.get("route"))
+        route_p = ease_io((u - 0.18) / 0.44) if route_pts else 0
+        if route_pts and cam.span_lon < 55:
+            pts = [tuple(float(v) for v in p) for p in cam.project(np.array(route_pts, dtype=np.float32))]
+            dashed_path(draw, pts, route_p, pal["warn"] + (238,))
+            if route_p > 0.02:
+                for p in (pts[0], pts[-1]):
+                    r = 12
+                    draw.ellipse([p[0] - r, p[1] - r, p[0] + r, p[1] + r], fill=pal["text"] + (255,))
+                    draw.ellipse([p[0] - r + 5, p[1] - r + 5, p[0] + r - 5, p[1] + r - 5], fill=pal["warn"] + (255,))
+            if route_p >= 0.94 and sc.get("label"):
+                lp = pts[len(pts) // 2]
+                lab_font = title_font(sc["label"], 34)
+                draw_chip(draw, (lp[0] + 26, lp[1] + 22), sc["label"], lab_font, pal)
+
+        pins = []
+        if sc.get("pin"):
+            pins.append({"at": sc["pin"], "label": sc.get("label", "")})
+        for p in sc.get("pins") or []:
+            pins.append(p)
+        pin_show = u >= 0.26
+        for pi, p in enumerate(pins):
+            plat, plon = [float(v) for v in p["at"].split(",")]
+            pp = cam.project(np.array([[plon, plat]], dtype=np.float32))[0]
+            px, py = float(pp[0]), float(pp[1])
+            if not (-40 <= px <= W + 40 and -40 <= py <= H + 40):
+                continue
+            if not pin_show:
+                continue
+            pulse = 0.5 + 0.5 * math.sin(t * 14 + pi)
+            for ring, alpha in ((30, 60), (20, 110), (11, 210)):
+                draw.ellipse([px - ring, py - ring, px + ring, py + ring], outline=pal["warn"] + (int(alpha * (0.6 + 0.4 * pulse)),), width=2)
+            draw.ellipse([px - 7, py - 7, px + 7, py + 7], fill=pal["warn"] + (255,))
+            lab = p.get("label") or ""
+            if lab and u > 0.34:
+                lab_font = title_font(lab, 34)
+                draw_chip(draw, (px + 26, py - 40), lab, lab_font, pal)
+
+        # scale bar (bottom-left, above the progress strip)
+        k = cam.ppd()
+        deg = 190 / k
+        km = deg * 111.32 * math.cos(math.radians(cam.lat))
+        nice = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000]
+        km_nice = min(nice, key=lambda v: abs(v - km))
+        bar_px = (km_nice / 111.32 / max(0.2, math.cos(math.radians(cam.lat)))) * k
+        bx, by = 64, H - 176
+        draw.line([(bx, by), (bx + bar_px, by)], fill=pal["text"] + (165,), width=3)
+        draw.line([(bx, by - 8), (bx, by + 8)], fill=pal["text"] + (165,), width=3)
+        draw.line([(bx + bar_px, by - 8), (bx + bar_px, by + 8)], fill=pal["text"] + (165,), width=3)
+        draw.text((bx, by - 44), f"{km_nice} km", font=f_scale, fill=pal["text"] + (160,))
+
+        # chapter title: number + headline, top-left
+        chap = sc.get("chapter")
+        title = sc.get("title")
+        if title:
+            a = ease_io((u - 0.02) / 0.12) if u < 0.2 else 1.0
+            col = pal["text"] + (int(235 * a),)
+            if chap:
+                draw.text((64, 96), str(chap).zfill(2), font=f_chap_no, fill=pal["accent"] + (int(220 * a),))
+            tf = title_font(title, 42)
+            draw.text((64, 140), title, font=tf, fill=col)
+            if sc.get("kicker"):
+                kf = title_font(sc["kicker"], 28)
+                draw.text((64, 196), sc["kicker"], font=kf, fill=pal["text"] + (int(150 * a),))
+        elif sc.get("tag"):
+            draw.text((64, 110), sc["tag"], font=title_font(sc["tag"], 28), fill=pal["text"] + (120,))
+
+        # scrubber: whole-video progress
+        p = t / duration
+        draw.line([(0, H - 10), (W, H - 10)], fill=pal["grid"] + (255,), width=6)
+        draw.line([(0, H - 10), (W * p, H - 10)], fill=pal["accent"] + (220,), width=6)
+
+        img.save(os.path.join(tmp, f"f{i:04d}.jpg"), quality=92)
+        if i % max(1, fps * 10) == 0:
+            print(f"  frame {i}/{n} ({t:.0f}s)", file=sys.stderr)
+
+    subprocess.run(
+        ["ffmpeg", "-y", "-loglevel", "error", "-framerate", str(fps),
+         "-i", os.path.join(tmp, "f%04d.jpg"),
+         "-vf", "format=yuv420p", "-c:v", "libx264", "-preset", "medium",
+         "-crf", "20", "-movflags", "+faststart", args.out],
+        check=True,
+    )
+    for f in os.listdir(tmp):
+        os.remove(os.path.join(tmp, f))
+    os.rmdir(tmp)
+    print(f"map storyboard clip: {args.out} ({duration:.1f}s, {n} frames)")
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--out", required=True)
@@ -345,8 +594,12 @@ def main():
     p.add_argument("--tag", default="")
     p.add_argument("--pin", default="", help="lat,lon to mark with a labelled pin")
     p.add_argument("--palette", default="atlas", choices=list(PALETTES))
+    p.add_argument("--storyboard", default="", help="JSON storyboard of timed scenes")
     args = p.parse_args()
-    render(args)
+    if args.storyboard:
+        render_storyboard(args)
+    else:
+        render(args)
 
 
 if __name__ == "__main__":

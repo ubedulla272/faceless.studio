@@ -168,7 +168,10 @@ def main():
             if wi == len(chunk) - 1:
                 timeline.append((end, None))
 
-    # build concat list, merging consecutive duplicates
+    # Frame-exact assembly. The concat demuxer ignores per-file durations for
+    # still images on this FFmpeg build (it drifts ~5% slow), so the track is
+    # written as a numbered frame sequence at exactly `fps` and encoded from
+    # that. Long videos stay frame-locked to the voice.
     entries = []
     for t, path in timeline:
         if entries and entries[-1][1] == path:
@@ -178,29 +181,34 @@ def main():
     blank_path = os.path.join(tmp, "_blank.png")
     blank.save(blank_path)
 
-    lines = []
-    for i, (t, path) in enumerate(entries):
-        stop = entries[i + 1][0] if i + 1 < len(entries) else args.duration
-        dur = max(0.04, stop - t)
-        p = path or blank_path
-        y = 0
-        if path is None:
-            y = 0
-        lines.append(f"file '{p}'")
-        lines.append(f"duration {dur:.3f}")
-
-    # overlay position: draw the chunk image near the bottom third
-    # (the track canvas puts text at the top of its own image, so we pad it there)
-    concat = os.path.join(tmp, "list.txt")
-    open(concat, "w", encoding="utf-8").write("\n".join(lines) + "\n")
-
-    # compose full-height frames: place the chunk image at the caption anchor
+    total_frames = int(round(args.duration * args.fps))
     pos_y = int(H * (0.70 if args.position == "bottom" else 0.46))
+    canvas = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+
+    # which chunk image is visible on each frame
+    visible = [blank_path] * total_frames
+    for i, (t, path) in enumerate(entries):
+        start_f = max(0, int(round(t * args.fps)))
+        stop_f = min(total_frames, int(round((entries[i + 1][0] if i + 1 < len(entries) else args.duration) * args.fps)))
+        for f in range(start_f, stop_f):
+            visible[f] = path or blank_path
+
+    cache = {}
+    for f in range(total_frames):
+        src = visible[f]
+        base = cache.get(src)
+        if base is None:
+            base = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+            if src != blank_path:
+                img = Image.open(src).convert("RGBA")
+                base.paste(img, (0, pos_y), img)
+            cache[src] = base
+        base.save(os.path.join(tmp, f"f{f:05d}.png"), compress_level=1)
+
     subprocess.run(
-        ["ffmpeg", "-y", "-loglevel", "error",
-         "-f", "concat", "-safe", "0", "-i", concat,
-         "-vf", f"pad={W}:{H}:0:{pos_y}:color=black@0,format=rgba",
-         "-r", str(args.fps), "-c:v", "qtrle", "-pix_fmt", "argb", args.out],
+        ["ffmpeg", "-y", "-loglevel", "error", "-framerate", str(args.fps),
+         "-i", os.path.join(tmp, "f%05d.png"),
+         "-c:v", "qtrle", "-pix_fmt", "argb", args.out],
         check=True,
     )
     shutil.rmtree(tmp, ignore_errors=True)

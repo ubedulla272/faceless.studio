@@ -10,7 +10,8 @@ import { buildAss, buildSlideAss, type CaptionOptions } from "./captions";
 import { renderVideo, renderSlideshow, renderOver } from "./render";
 import { charge, addCredits } from "./credits";
 import { CREDIT_COST, NICHE_MAP, MUSIC_TRACKS, type StyleKey } from "./presets";
-import { renderMapClip, resolveMapScene, type MapScene } from "./maps";
+import { renderMapClip, renderMapStoryboard, resolveMapScene, type MapScene } from "./maps";
+import { buildDocStoryboard, docScript, indiaChapters, synthesizeDoc, type DocChapter } from "./longform";
 import { buildCaptionTrack, needsCaptionTrack } from "./caption-track";
 
 export type VideoOptions = {
@@ -30,6 +31,7 @@ export type VideoOptions = {
   fallbackReason?: string;
   wordCount?: number;
   visual?: "broll" | "map";
+  baseVideo?: string;
   mapScene?: MapScene;
   captionTrack?: string;
 };
@@ -134,22 +136,48 @@ export async function runGeneration(jobId: string) {
     const researchResult: Research = await research(payload.topic, channel.nicheKey, channel.language);
     await stage(jobId, "research", 15, `${researchResult.facts.length} facts from ${researchResult.providers.length || 0} live sources`);
 
-    await stage(jobId, "script", 20, "Writing hook, beats and payoff");
-    const script = await writeScript({
-      topic: payload.topic,
-      nicheKey: channel.nicheKey,
-      research: researchResult,
-      targetSeconds: channel.targetSeconds,
-      language: channel.language,
-    });
+    // Long map videos are documentaries: chapters, not beats. The structure is
+    // already written, so no LLM key is involved and the pacing is predictable.
+    const isMap = channel.nicheKey === "maps";
+    const docChapters: DocChapter[] | null = isMap && channel.targetSeconds >= 120 ? indiaChapters(channel.language) : null;
+
+    await stage(jobId, "script", 20, docChapters ? `Planning ${docChapters.length} chapters` : "Writing hook, beats and payoff");
+    const script = docChapters
+      ? (docScript(docChapters) as Script)
+      : await writeScript({
+          topic: payload.topic,
+          nicheKey: channel.nicheKey,
+          research: researchResult,
+          targetSeconds: channel.targetSeconds,
+          language: channel.language,
+        });
     await prisma.video.update({
       where: { id: video.id },
       data: { title: script.title, hook: script.hook, scriptJson: JSON.stringify(script), researchJson: JSON.stringify(researchResult) },
     });
     await stage(jobId, "script", 30, `${script.wordCount} words · ${script.provider.startsWith("local") ? "local writer" : script.provider}`);
 
-    await stage(jobId, "voice", 33, "Recording voiceover");
-    const tts = await synthesize({ text: script.fullText, voice: channel.voiceId, outDir: workDir });
+    await stage(jobId, "voice", 33, docChapters ? `Recording ${docChapters.length} chapters` : "Recording voiceover");
+    let tts: TTSResult;
+    let docVoice: Awaited<ReturnType<typeof synthesizeDoc>> | null = null;
+    if (docChapters) {
+      docVoice = await synthesizeDoc({
+        chapters: docChapters,
+        voice: channel.voiceId,
+        workDir,
+        onChapter: (i, secs) => {
+          void stage(jobId, "voice", 33 + Math.round((i / docChapters.length) * 12), `Chapter ${i + 1}/${docChapters.length} voiced (${secs.toFixed(1)}s)`);
+        },
+      });
+      tts = {
+        audioPath: docVoice.audioPath,
+        words: docVoice.words,
+        durationSec: docVoice.durationSec,
+        engine: docVoice.engine,
+      };
+    } else {
+      tts = await synthesize({ text: script.fullText, voice: channel.voiceId, outDir: workDir });
+    }
     const duration = tts.durationSec;
     await stage(
       jobId,
@@ -160,11 +188,21 @@ export async function runGeneration(jobId: string) {
 
     const { scenes } = scenePlan(script, duration);
     const styleKey = (channel.stylePreset as StyleKey) || "cinematic";
-    const isMap = channel.nicheKey === "maps";
 
     let broll: { images: { path: string }[]; provider: string } = { images: [], provider: "map" };
     let mapScene: MapScene | undefined;
-    if (isMap) {
+    let mapClip: string | undefined;
+    if (isMap && docChapters && docVoice) {
+      await stage(jobId, "map", 55, "Drawing the chapter map");
+      const board = buildDocStoryboard({ chapters: docChapters, starts: docVoice.starts, durationSec: duration });
+      const clip = await renderMapStoryboard({
+        workDir,
+        storyboard: board as unknown as Record<string, unknown>,
+        timeoutMs: Math.max(300_000, duration * 12_000),
+      });
+      mapClip = clip.path;
+      await stage(jobId, "map", 58, `${docChapters.length} chapters mapped · ${duration.toFixed(0)}s`);
+    } else if (isMap) {
       await stage(jobId, "map", 55, "Drawing the map animation");
       mapScene = await resolveMapScene(script.title || payload.topic);
       await stage(jobId, "map", 58, `Map: ${mapScene.tag}`);
@@ -191,6 +229,7 @@ export async function runGeneration(jobId: string) {
       fallbackReason: tts.fallbackReason,
       wordCount: script.wordCount,
       visual: isMap ? "map" : "broll",
+      baseVideo: isMap ? (mapClip ? "map-story.mp4" : "map.mp4") : undefined,
       mapScene,
     });
 
@@ -219,7 +258,7 @@ export async function runGeneration(jobId: string) {
     const out = isMap
       ? await renderOver({
           workDir,
-          baseVideo: (await renderMapClip({ workDir, durationSec: duration, scene: mapScene! })).path,
+          baseVideo: mapClip || (await renderMapClip({ workDir, durationSec: duration, scene: mapScene! })).path,
           durationSec: duration,
           voicePath: tts.audioPath,
           musicPath: musicPathFor(options.musicTrack),
@@ -347,7 +386,11 @@ export async function runRerender(jobId: string) {
     const isMapCut = (prev as VideoOptions & { visual?: string }).visual === "map";
     let files: string[] = [];
     if (isMapCut) {
-      await fs.copyFile(path.join(srcDir, "map.mp4"), path.join(workDir, "map.mp4"));
+      // single-scene map shorts write map.mp4; long-form documentaries write
+      // map-story.mp4 — reuse whichever the original cut was built from.
+      const base = (await fs.readdir(srcDir)).includes("map-story.mp4") ? "map-story.mp4" : "map.mp4";
+      await fs.copyFile(path.join(srcDir, base), path.join(workDir, base));
+      (prev as VideoOptions & { baseVideo?: string }).baseVideo = base;
     } else {
       // reuse the B-roll chosen for the original cut
       files = (await fs.readdir(srcDir)).filter((f) => /^broll-\d+\.jpg$/.test(f)).sort();
@@ -390,7 +433,7 @@ export async function runRerender(jobId: string) {
     const out = isMapCut
       ? await renderOver({
           workDir,
-          baseVideo: "map.mp4",
+          baseVideo: (prev as VideoOptions & { baseVideo?: string }).baseVideo || "map.mp4",
           durationSec: duration,
           voicePath: path.join(workDir, "voice.mp3"),
           musicPath: musicPathFor(merged.musicTrack),

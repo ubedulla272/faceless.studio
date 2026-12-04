@@ -10,6 +10,7 @@ back to Piper or to the script-alignment engine.
 """
 import asyncio
 import json
+import re
 import sys
 
 try:
@@ -29,6 +30,7 @@ async def main() -> int:
         return 4
 
     words = []
+    sentences = []
     comm = edge_tts.Communicate(text, voice, rate=rate, pitch=pitch)
     with open(out_mp3, "wb") as f:
         async for chunk in comm.stream():
@@ -38,10 +40,38 @@ async def main() -> int:
                 start = chunk["offset"] / 1e7
                 dur = chunk["duration"] / 1e7
                 words.append({"w": chunk["text"], "start": round(start, 3), "end": round(start + dur, 3)})
+            elif chunk["type"] == "SentenceBoundary":
+                start = chunk["offset"] / 1e7
+                dur = chunk["duration"] / 1e7
+                sentences.append({"text": chunk["text"], "start": start, "end": start + dur})
+
+    # Hindi (and several other voices) only emit sentence boundaries. Spread the
+    # sentence's words across its measured span by character weight: still real
+    # timing, just interpolated at word level.
+    if not words and sentences:
+        words = spread_words(sentences)
 
     with open(out_json, "w", encoding="utf-8") as f:
-        json.dump({"words": words, "voice": voice, "engine": "edge-tts"}, f)
+        json.dump({"words": words, "voice": voice, "engine": "edge-tts",
+                   "granularity": "word" if words else "none"}, f)
     return 0
+
+
+def spread_words(sentences):
+    out = []
+    for s in sentences:
+        tokens = [t for t in re.split(r"\s+", s["text"].strip()) if t]
+        if not tokens:
+            continue
+        weights = [max(2, len(re.sub(r"[^\w\u0900-\u097F]", "", t))) for t in tokens]
+        span = max(0.05, s["end"] - s["start"])
+        total = sum(weights) or len(tokens)
+        cursor = s["start"]
+        for tok, w in zip(tokens, weights):
+            dur = span * w / total
+            out.append({"w": tok, "start": round(cursor, 3), "end": round(cursor + dur, 3)})
+            cursor += dur
+    return out
 
 
 if __name__ == "__main__":
