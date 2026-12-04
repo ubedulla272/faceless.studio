@@ -203,6 +203,27 @@ on top exactly like the map renderer. The authored documentary writer lives in
 `src/lib/documentary.ts`; unknown topics fall back to a calm, research-driven
 narration.
 
+### Satellite zoom (real imagery, no key)
+
+`scripts/satellite_zoom.py` renders a camera drop from orbit onto a country
+using **NASA GIBS Blue Marble** tiles — public domain, no account, no API key:
+
+- the WMTS `epsg4326` grid is downloaded once per render and stitched into two
+  mosaics (a wide one for the opening, a fine one for the close-up);
+- the camera zooms from a continent-scale view down to the country, easing in
+  and handing over between mosaics while it is moving fastest;
+- the country outline is drawn in first, then the flag wipes down over it,
+  clipped to the real border — not a rectangle;
+- output is silent by design (`-an`), 1080×1920, H.264.
+
+India's outline merges the claimed areas shipped in `assets/geo/india_claims.json`
+(Natural Earth 10m disputed areas, public domain) so the flag follows the claim
+line rather than the de-facto one.
+
+```bash
+npm run sat -- IND 10     # 10-second silent satellite zoom on India
+```
+
 ## Environment variables
 
 Copy `.env.example` → `.env` (setup does this). Every value is optional except the first three.

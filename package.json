@@ -16,7 +16,8 @@
     "smoke": "tsx scripts/smoke.ts",
     "doc": "tsx scripts/render-doc.ts",
     "assets": "python3 scripts/gen_assets.py",
-    "lint": "tsc --noEmit"
+    "lint": "tsc --noEmit",
+    "sat": "tsx scripts/render-sat.ts"
   },
   "dependencies": {
     "@prisma/client": "^6.1.0",
