@@ -348,8 +348,8 @@ export async function renderOver(opts: {
 
 export type FootageInput = {
   workDir: string;
-  /** Real clips (mp4) already copied into workDir by lib/footage. */
-  clips: string[];
+  /** One entry per shot, each with the exact time window it covers. */
+  shots: { path: string; start: number; end: number }[];
   durationSec: number;
   voicePath: string;
   musicPath?: string | null;
@@ -363,17 +363,18 @@ export type FootageInput = {
 };
 
 /**
- * Cuts a vertical video out of real stock footage instead of stills.
+ * Cuts the video out of real stock footage, shot by shot.
  *
- * Each clip is trimmed, cover-cropped to 1080x1920 and given a slow push so a
- * still camera never shows; the shots are hard-cut behind short cross-fades and
- * the narration, captions and music are mixed exactly as in renderVideo. This is
- * the "looks like a real channel" path: the frames are actual video.
+ * Every shot arrives with its own window (start/end in the narration), so the
+ * picture changes exactly when the script moves on — a shot for "office towers"
+ * is on screen while the voice is saying office towers, not three seconds later.
+ * Shots are hard-cut (that is what short-form edits do), each one gets its own
+ * push or pull, and narration, captions and ducked music are mixed at the end.
  */
 export async function renderFootage(input: FootageInput): Promise<RenderOutput> {
   const {
     workDir,
-    clips,
+    shots,
     durationSec,
     voicePath,
     musicPath,
@@ -386,42 +387,44 @@ export async function renderFootage(input: FootageInput): Promise<RenderOutput> 
     onProgress,
   } = input;
 
-  if (!clips.length) throw new Error("renderFootage: no clips");
-  const n = clips.length;
-  const fade = 0.16;
-  const total = Math.max(3, durationSec + 0.4);
-  const segDur = (total + (n - 1) * fade) / n;
+  if (!shots.length) throw new Error("renderFootage: no shots");
+  const n = shots.length;
+
+  // Boundaries rounded to whole frames and cut from the *cumulative* timeline,
+  // so a rounding error can never accumulate into visible drift by the end.
+  const bounds = shots.map((s) => Math.round(s.start * FPS));
+  bounds.push(Math.round(shots[n - 1].end * FPS));
 
   for (let i = 0; i < n; i++) {
-    // start a little way into the clip: the first frame of stock is usually the
-    // most generic, and this also avoids the fade-from-black many clips open on
-    const seek = (0.9 + (i % 3) * 0.6).toFixed(2);
+    const frames = Math.max(8, bounds[i + 1] - bounds[i]);
+    const dur = frames / FPS;
     const vf = [
       `fps=${FPS}`,
       `scale=${W}:${H}:force_original_aspect_ratio=increase`,
       `crop=${W}:${H}`,
       i % 2 === 0
-        ? `zoompan=z='min(zoom+0.00062,1.075)':d=1:s=${W}x${H}:fps=${FPS}`
-        : `zoompan=z='if(eq(on,1),1.075,max(zoom-0.00062,1.0))':d=1:s=${W}x${H}:fps=${FPS}`,
-      `tpad=stop_mode=clone:stop_duration=${(segDur + 0.3).toFixed(2)}`,
+        ? `zoompan=z='min(zoom+0.00058,1.07)':d=1:s=${W}x${H}:fps=${FPS}`
+        : `zoompan=z='if(eq(on,1),1.07,max(zoom-0.00058,1.0))':d=1:s=${W}x${H}:fps=${FPS}`,
       "setsar=1",
     ].join(",");
     await run(
       "ffmpeg",
       [
         "-y", "-loglevel", "error",
-        "-ss", seek, "-t", segDur.toFixed(3), "-i", clips[i],
+        "-stream_loop", "-1", "-i", shots[i].path,
         "-vf", vf,
+        "-frames:v", String(frames),
         "-an", "-r", String(FPS),
         "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
         `fseg-${i}.mp4`,
       ],
       { cwd: workDir, timeout: 240_000 },
     );
-    onProgress?.(8 + Math.round(((i + 1) / n) * 42), `Cutting shot ${i + 1}/${n}`);
+    onProgress?.(8 + Math.round(((i + 1) / n) * 46), `Shot ${i + 1}/${n} · ${dur.toFixed(1)}s`);
   }
 
-  onProgress?.(55, "Joining shots, grading, mixing audio");
+  onProgress?.(58, "Cutting to the script, grading, mixing audio");
+  const total = Math.max(3, durationSec + 0.4);
   const args: string[] = ["-y", "-loglevel", "error"];
   for (let i = 0; i < n; i++) args.push("-i", `fseg-${i}.mp4`);
   args.push("-i", path.resolve(workDir, voicePath));
@@ -429,14 +432,8 @@ export async function renderFootage(input: FootageInput): Promise<RenderOutput> 
   if (captionTrack) args.push("-i", path.resolve(workDir, captionTrack));
 
   const filters: string[] = [];
-  let last = "[0:v]";
-  for (let i = 1; i < n; i++) {
-    const offset = (segDur - fade) * i;
-    const out = i === n - 1 ? "[vx]" : `[v${i}]`;
-    filters.push(`${last}[${i}:v]xfade=transition=fade:duration=${fade}:offset=${offset.toFixed(3)}${out}`);
-    last = `[v${i}]`;
-  }
-  if (n === 1) filters.push(`[0:v]null[vx]`);
+  const pads = Array.from({ length: n }, (_, i) => `[${i}:v]`).join("");
+  filters.push(`${pads}concat=n=${n}:v=1:a=0[vx]`);
 
   const grade = gradeFor(styleKey, effects);
   const trackIdx = n + (musicPath ? 2 : 1);
@@ -476,7 +473,7 @@ export async function renderFootage(input: FootageInput): Promise<RenderOutput> 
     timeout: Math.round(Math.min(2_000_000_000, Math.max(300_000, total * 10_000))),
     maxBuffer: 1024 * 1024 * 16,
   });
-  onProgress?.(82, "Video encoded");
+  onProgress?.(85, "Video encoded");
 
   const videoPath = path.join(workDir, outName);
   const stat = await fs.stat(videoPath);

@@ -15,6 +15,13 @@ import { PATHS } from "./config";
  * required, may be used in monetised videos. See https://mixkit.co/license/
  */
 
+export type Shot = {
+  /** The words being spoken while this shot is on screen. */
+  text: string;
+  start: number;
+  end: number;
+};
+
 export type FootageClip = {
   id: string;
   name: string;
@@ -33,7 +40,12 @@ export async function catalogue(): Promise<FootageClip[]> {
   if (memo) return memo;
   const raw = await fs.readFile(CATALOGUE, "utf8").catch(() => "[]");
   try {
-    memo = JSON.parse(raw) as FootageClip[];
+    memo = (JSON.parse(raw) as FootageClip[]).map((c) => ({
+      ...c,
+      // a handful of crawled rows carry trailing JSON fragments in the title
+      name: c.name.replace(/".*$/, "").trim(),
+      description: c.description.replace(/".*$/, "").trim(),
+    }));
   } catch {
     memo = [];
   }
@@ -54,48 +66,121 @@ function tokens(text: string): string[] {
     .filter((w) => w.length > 2 && !STOP.has(w));
 }
 
-/** How well one clip answers one scene sentence. */
-function score(clip: FootageClip, q: string[]): number {
-  if (!q.length) return 0;
-  const hay = new Set(tokens(`${clip.name} ${clip.description} ${clip.category.replace(/-/g, " ")}`));
-  let hits = 0;
-  for (const w of q) if (hay.has(w)) hits += 1.4;
-  // partial credit for stems, which catches "city"/"cities", "build"/"buildings"
-  for (const w of q) {
-    if (w.length < 5) continue;
-    const stem = w.slice(0, Math.max(4, w.length - 2));
-    if (hay.has(stem)) hits += 0.7;
+/**
+ * Cuts the narration into shots, so the picture changes with the script rather
+ * than on a fixed timer: a shot runs for at most `maxShot` seconds, and always
+ * breaks on a sentence boundary when the sentence is short enough to be one
+ * shot. Each shot carries the words spoken over it, which is what the footage
+ * is matched against.
+ */
+export function planShots(
+  words: { w: string; start: number; end: number }[],
+  durationSec: number,
+  maxShot = 2.6,
+): Shot[] {
+  const spoken = words.filter((w) => w.w.trim());
+  if (!spoken.length) return [];
+  const total = Math.max(spoken[spoken.length - 1].end, durationSec || 0);
+  const shots: Shot[] = [];
+  let buf: typeof spoken = [];
+  let start = 0;
+
+  const flush = (end: number) => {
+    if (!buf.length) return;
+    shots.push({ text: buf.map((w) => w.w).join(" "), start, end });
+    buf = [];
+    start = end;
+  };
+
+  for (let i = 0; i < spoken.length; i++) {
+    const w = spoken[i];
+    if (!buf.length) start = Math.max(0, w.start - 0.05);
+    buf.push(w);
+    const span = w.end - start;
+    const sentenceEnd = /[.!?…]$/.test(w.w) || /[,;:]$/.test(w.w);
+    const next = spoken[i + 1];
+    const gap = next ? next.start - w.end : 1;
+    if ((sentenceEnd && span >= 1.0) || span >= maxShot || gap > 0.45) {
+      flush(Math.min(w.end + 0.08, total));
+    }
   }
-  const density = hits / Math.sqrt(hay.size || 1);
-  return hits + density;
+  if (buf.length) flush(total);
+
+  // nothing left dangling: close the last shot on the end of the video
+  if (shots.length && shots[shots.length - 1].end < total) shots[shots.length - 1].end = total;
+  return shots.filter((s) => s.end - s.start > 0.5);
+}
+
+type Index = {
+  idf: Map<string, number>;
+  name: Map<string, Set<string>>;
+  desc: Map<string, Set<string>>;
+  cat: Map<string, Set<string>>;
+};
+
+let index: Index | null = null;
+
+function buildIndex(all: FootageClip[]): Index {
+  const df = new Map<string, number>();
+  const idx: Index = { idf: df, name: new Map(), desc: new Map(), cat: new Map() };
+  for (const c of all) {
+    const n = new Set(tokens(c.name));
+    const d = new Set(tokens(c.description));
+    const g = new Set(tokens(c.category.replace(/-/g, " ")));
+    idx.name.set(c.id, n);
+    idx.desc.set(c.id, d);
+    idx.cat.set(c.id, g);
+    for (const w of new Set([...n, ...d, ...g])) df.set(w, (df.get(w) || 0) + 1);
+  }
+  const total = Math.max(1, all.length);
+  for (const [w, n] of df) df.set(w, Math.log(1 + total / n));
+  return idx;
+}
+
+async function getIndex(): Promise<Index> {
+  if (!index) index = buildIndex(await catalogue());
+  return index;
 }
 
 /**
- * Pick `count` clips for a run of scene sentences: every scene gets its own
- * best match, and the same clip is never used twice in one video.
+ * Relevance of one clip to one line of script.
+ *
+ * Words are weighted by how rare they are across the whole catalogue, so
+ * "office tower" outranks "street" or "sun", which appear in hundreds of clips.
+ * A hit in a clip's title counts three times a hit in its description, because
+ * the title is what the clip is actually about.
  */
-export async function pickFootage(scenes: string[], count: number): Promise<FootageClip[]> {
-  const all = await catalogue();
-  if (!all.length) return [];
-  const used = new Set<string>();
-  const out: FootageClip[] = [];
-  const queries = scenes.length ? scenes : ["cinematic b-roll"];
-
-  for (let i = 0; i < count; i++) {
-    const q = tokens(queries[i % queries.length] || "");
-    const ranked = all
-      .filter((c) => !used.has(c.id))
-      .map((c) => ({ c, s: score(c, q) }))
-      .sort((a, b) => b.s - a.s);
-    const best = ranked[0];
-    // nothing relevant for this scene: fall back to the least-used category
-    // rather than repeating a clip that is already on screen
-    const pick = best && best.s > 0 ? best.c : all.filter((c) => !used.has(c.id))[Math.floor(Math.random() * (all.length - used.size))];
-    if (!pick) break;
-    used.add(pick.id);
-    out.push(pick);
+function relevance(idx: Index, clip: FootageClip, q: string[]): number {
+  if (!q.length) return 0;
+  const n = idx.name.get(clip.id) || new Set<string>();
+  const d = idx.desc.get(clip.id) || new Set<string>();
+  const g = idx.cat.get(clip.id) || new Set<string>();
+  let s = 0;
+  for (const w of q) {
+    const idf = idx.idf.get(w) || 1;
+    if (n.has(w)) s += idf * 3;
+    else if (g.has(w)) s += idf * 1.8;
+    else if (d.has(w)) s += idf;
   }
-  return out;
+  return s / Math.sqrt(q.length);
+}
+
+/**
+ * The clips that plausibly belong to this video at all: the strongest matches
+ * for the topic. Scenes are then chosen inside that pool, which is what stops a
+ * video about a city at night from cutting to a dog in a park.
+ */
+async function topicPool(topic: string, size = 80): Promise<FootageClip[]> {
+  const all = await catalogue();
+  const idx = await getIndex();
+  const q = tokens(topic);
+  if (!q.length) return all;
+  return all
+    .map((c) => ({ c, s: relevance(idx, c, q) }))
+    .sort((a, b) => b.s - a.s)
+    .slice(0, Math.max(24, size))
+    .filter((x) => x.s > 0)
+    .map((x) => x.c);
 }
 
 async function already(file: string): Promise<boolean> {
@@ -122,20 +207,46 @@ export async function ensureClip(clip: FootageClip): Promise<string | null> {
   }
 }
 
-/** Clips for a whole video, cached and copied into the job's work dir. */
-export async function footageFor(
-  scenes: string[],
-  count: number,
+/** One cached clip per shot, copied into the job's work dir. */
+export async function footageForShots(
+  shots: Shot[],
   workDir: string,
-): Promise<{ path: string; clip: FootageClip }[]> {
-  const picked = await pickFootage(scenes, count);
-  const out: { path: string; clip: FootageClip }[] = [];
-  for (let i = 0; i < picked.length; i++) {
-    const src = await ensureClip(picked[i]);
-    if (!src) continue;
-    const dest = path.join(workDir, `clip-${String(i).padStart(2, "0")}.mp4`);
-    await fs.copyFile(src, dest);
-    out.push({ path: dest, clip: picked[i] });
+  topic = "",
+): Promise<{ path: string; clip: FootageClip; shot: Shot }[]> {
+  const pool = await topicPool(topic);
+  const all = pool.length >= 12 ? pool : await catalogue();
+  const idx = await getIndex();
+  const used = new Set<string>();
+  const out: { path: string; clip: FootageClip; shot: Shot }[] = [];
+  let lastCategory = "";
+
+  for (let i = 0; i < shots.length; i++) {
+    const q = tokens(shots[i].text);
+    const ranked = all
+      .filter((c) => !used.has(c.id))
+      .map((c) => ({ c, s: relevance(idx, c, q) - (c.category === lastCategory ? 0.4 : 0) }))
+      .sort((a, b) => b.s - a.s);
+
+    let placed = false;
+    for (const r of ranked.slice(0, 25)) {
+      used.add(r.c.id);
+      const src = await ensureClip(r.c);
+      if (!src) continue;
+      const dest = path.join(workDir, `clip-${String(i).padStart(2, "0")}.mp4`);
+      await fs.copyFile(src, dest);
+      out.push({ path: dest, clip: r.c, shot: shots[i] });
+      lastCategory = r.c.category;
+      placed = true;
+      break;
+    }
+    if (!placed) return [];
   }
   return out;
+}
+
+/** Kept for the CLI and older call sites: N shots spread over `durationSec`. */
+export async function footageFor(scenes: string[], count: number, workDir: string) {
+  const step = 1 / Math.max(1, count);
+  const shots: Shot[] = scenes.slice(0, count).map((text, i) => ({ text, start: i * step * 100, end: (i + 1) * step * 100 }));
+  return footageForShots(shots, workDir);
 }

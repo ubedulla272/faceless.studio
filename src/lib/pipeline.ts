@@ -6,7 +6,7 @@ import { research, type Research } from "./research";
 import { writeScript, splitSentences, type Script } from "./script";
 import { synthesize, type TTSResult, type Word } from "./tts";
 import { collectBroll, oneImage } from "./broll";
-import { footageFor } from "./footage";
+import { planShots, footageForShots } from "./footage";
 import { buildAss, buildSlideAss, type CaptionOptions } from "./captions";
 import { renderVideo, renderSlideshow, renderOver, renderFootage } from "./render";
 import { charge, addCredits } from "./credits";
@@ -200,7 +200,7 @@ export async function runGeneration(jobId: string) {
     const styleKey = (channel.stylePreset as StyleKey) || "cinematic";
 
     let broll: { images: { path: string }[]; provider: string } = { images: [], provider: "map" };
-    let footageClips: string[] | null = null;
+    let footageShots: { path: string; start: number; end: number }[] | null = null;
     let mapScene: MapScene | undefined;
     let mapClip: string | undefined;
     const is3D = styleKey === "3d";
@@ -225,15 +225,16 @@ export async function runGeneration(jobId: string) {
       mapScene = await resolveMapScene(script.title || payload.topic);
       await stage(jobId, "map", 58, `Map: ${mapScene.tag}`);
     } else {
-      // Real footage first: actual 1080p video reads as a real channel, stills
-      // with a slow push read as a slideshow. Falls back to the CC0 plates when
-      // the catalogue or the network is unavailable, so generation never fails.
-      const want = Math.max(6, Math.min(14, Math.ceil(duration / 2.3)));
-      const foot = await footageFor(script.brollQueries, want, workDir).catch(() => []);
+      // Real footage first, cut to the script: every shot is chosen from the
+      // words spoken over it and runs for exactly that window, so the picture
+      // follows the narration instead of a fixed timer. Falls back to the CC0
+      // plates when the catalogue or the network is unavailable.
+      const shots = planShots(tts.words, duration);
+      const foot = shots.length ? await footageForShots(shots, workDir, `${script.title} ${payload.topic}`).catch(() => []) : [];
       if (foot.length >= 3) {
-        footageClips = foot.map((f) => f.path);
+        footageShots = foot.map((f) => ({ path: f.path, start: f.shot.start, end: f.shot.end }));
         broll = { images: [], provider: "mixkit-1080p" };
-        await stage(jobId, "broll", 55, `${foot.length} live shots · 1080p footage`);
+        await stage(jobId, "broll", 55, `${foot.length} shots cut to the script · 1080p`);
       } else {
         broll = await collectBroll({
           style: styleKey,
@@ -257,7 +258,7 @@ export async function runGeneration(jobId: string) {
       engine: tts.engine,
       fallbackReason: tts.fallbackReason,
       wordCount: script.wordCount,
-      visual: is3D ? "3d" : isMap ? "map" : footageClips ? "footage" : "broll",
+      visual: is3D ? "3d" : isMap ? "map" : footageShots ? "footage" : "broll",
       baseVideo: is3D ? "three3d.mp4" : isMap ? (mapClip ? "map-story.mp4" : "map.mp4") : undefined,
       mapScene,
     });
@@ -310,10 +311,10 @@ export async function runGeneration(jobId: string) {
           effects: options.effects,
           musicVolume: options.musicVolume,
         })
-      : footageClips
+      : footageShots
       ? await renderFootage({
           workDir,
-          clips: footageClips,
+          shots: footageShots,
           durationSec: duration,
           voicePath: tts.audioPath,
           musicPath: musicPathFor(options.musicTrack),
