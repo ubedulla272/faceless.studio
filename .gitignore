@@ -13,3 +13,6 @@ public/renders/*
 .DS_Store
 next-env.d.ts
 tsconfig.tsbuildinfo
+
+# sqlite lives next to the schema (file:./data/...)
+prisma/data/
