@@ -13,7 +13,7 @@ import path from "node:path";
 import { prisma } from "../src/lib/db";
 import { hashPassword } from "../src/lib/auth";
 import { createGenerationJob } from "../src/lib/pipeline";
-import { PATHS } from "../src/lib/config";
+import { absFromUrl } from "../src/lib/config";
 
 const run = promisify(execFile);
 const C = { green: "\x1b[32m", red: "\x1b[31m", dim: "\x1b[2m", reset: "\x1b[0m", bold: "\x1b[1m" };
@@ -81,7 +81,7 @@ async function main() {
   check("video row ready", video?.status === "ready");
   check("mp4 path recorded", Boolean(video?.mp4Path), video?.mp4Path || "");
 
-  const file = path.join(PATHS.root, video!.mp4Path!.replace(/^\//, ""));
+  const file = absFromUrl(video!.mp4Path!);
   const stat = await fs.stat(file).catch(() => null);
   check("file exists on disk", Boolean(stat), stat ? `${(stat.size / 1024 / 1024).toFixed(2)} MB` : "missing");
   check("file is not a placeholder", (stat?.size || 0) > 200_000, ">200 KB");
