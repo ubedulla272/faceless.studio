@@ -48,9 +48,22 @@ const get = async (url: string, headers: Record<string, string> = {}, ms = 6000)
 
 /* ------------------------------------------------------------------ wikipedia */
 
-export async function wikipedia(topic: string): Promise<{ title: string; extract: string; url: string; related: string[] } | null> {
+const STOP = new Set(["the","a","an","of","to","in","on","for","and","or","is","are","why","how","what","that","this","your","you","it","its","with","by","at","from","more","most","than","then","when","who","not","no","do","does","did","be","been","was","were"]);
+
+function contentTokens(text: string): string[] {
+  return text
+    .toLowerCase()
+    .replace(/[^a-z0-9\s-]/g, " ")
+    .split(/\s+/)
+    .filter((w) => w.length > 2 && !STOP.has(w));
+}
+
+export async function wikipedia(topic: string, nicheHint = ""): Promise<{ title: string; extract: string; url: string; related: string[] } | null> {
+  // A niche hint keeps queries like "the 3-second rule" inside the right
+  // domain instead of resolving to an unrelated article (e.g. basketball).
+  const query = nicheHint ? `${topic} ${nicheHint}` : topic;
   const search = await get(
-    `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(topic)}&format=json&srlimit=5&origin=*`,
+    `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(query)}&format=json&srlimit=5&origin=*`,
   );
   const hit = search?.query?.search?.[0];
   const title: string | undefined = hit?.title;
@@ -59,6 +72,14 @@ export async function wikipedia(topic: string): Promise<{ title: string; extract
   const extract: string = summary?.extract || "";
   const related: string[] = (search?.query?.search || []).slice(1, 5).map((s: { title: string }) => s.title);
   if (!extract) return null;
+
+  // Relevance gate: the article must share a real content word with the topic,
+  // otherwise it is a false match and would poison the script.
+  const topicTokens = new Set(contentTokens(topic));
+  const articleTokens = new Set(contentTokens(`${title} ${extract.slice(0, 600)}`));
+  const overlap = [...topicTokens].filter((t) => articleTokens.has(t));
+  if (!overlap.length) return null;
+
   return {
     title,
     extract,
@@ -302,6 +323,37 @@ const CURATED: Record<string, string[]> = {
   ],
 };
 
+const NICHE_HINT: Record<string, string> = {
+  finance: "personal finance",
+  "side-hustles": "side hustle business",
+  productivity: "productivity",
+  psychology: "psychology",
+  stoicism: "stoicism philosophy",
+  "tech-ai": "artificial intelligence technology",
+  "science-facts": "science",
+  history: "history",
+  "health-fitness": "fitness training",
+  nutrition: "nutrition diet",
+  sleep: "sleep health",
+  relationships: "relationship psychology",
+  motivation: "motivation habits",
+  business: "business strategy",
+  marketing: "marketing advertising",
+  crypto: "cryptocurrency blockchain",
+  "real-estate": "real estate",
+  travel: "travel",
+  "food-recipes": "cooking food",
+  "diy-home": "home improvement",
+  nature: "nature biology",
+  space: "astronomy space",
+  "true-crime": "criminal investigation",
+  "mystery-facts": "mystery",
+  gaming: "video games",
+  sports: "sport training",
+  pets: "pets animal behaviour",
+  "books-ideas": "book ideas",
+};
+
 function sentences(extract: string): string[] {
   return extract
     .replace(/\s+/g, " ")
@@ -311,12 +363,19 @@ function sentences(extract: string): string[] {
 }
 
 export async function research(topic: string, nicheKey = "custom"): Promise<Research> {
-  const [wiki, sugg, tr, rd] = await Promise.all([wikipedia(topic), suggest(topic), trends(), reddit(topic)]);
+  const nicheName = NICHE_HINT[nicheKey] || "";
+  const [wiki, sugg, tr, rd] = await Promise.all([wikipedia(topic, nicheName), suggest(topic), trends(), reddit(topic)]);
 
   const facts: string[] = [];
   if (wiki) facts.push(...sentences(wiki.extract).slice(0, 4));
   facts.push(...(CURATED[nicheKey] || []).slice(0, 3));
-  const uniqueFacts = [...new Set(facts.map((f) => f.replace(/\[[0-9]+\]/g, "").trim()))].slice(0, 7);
+  const topicTokens = new Set(contentTokens(topic));
+  const scored = [...new Set(facts.map((f) => f.replace(/\[[0-9]+\]/g, "").trim()))].map((f) => {
+    const toks = contentTokens(f);
+    return { f, score: toks.filter((t) => topicTokens.has(t)).length };
+  });
+  scored.sort((a, b) => b.score - a.score);
+  const uniqueFacts = scored.slice(0, 7).map((s) => s.f);
 
   const trendHit = tr.titles.find((t) => topic.toLowerCase().split(" ").some((w) => w.length > 3 && t.toLowerCase().includes(w)));
   const providers = [

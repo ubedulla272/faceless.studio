@@ -28,57 +28,64 @@ Rules:
 
 export function buildLocalScript(niche: Niche | undefined, topic: string, r: Research, targetSeconds: number): Script {
   const budget = Math.round(targetSeconds * WORDS_PER_SECOND);
-  const angle = niche?.angle || "Explain the idea clearly and give one thing to do about it.";
   const t = topic.replace(/\.$/, "");
   const tl = t.toLowerCase();
+  const angle = niche?.angle || "Explain the idea clearly and give one thing to do about it.";
 
-  const hookTemplates = [
+  const seed = t.split("").reduce((a, c) => a + c.charCodeAt(0), 0);
+  const hooks = [
     `Most people get ${tl} completely backwards.`,
     `Nobody explains ${tl} like this.`,
     `Here's what nobody tells you about ${tl}.`,
     `${t} is not what you think.`,
-    `You've been taught ${tl} wrong, and it's costing you.`,
+    `You've been taught ${tl} wrong.`,
   ];
-  const seed = t.split("").reduce((a, c) => a + c.charCodeAt(0), 0);
-  const hook = hookTemplates[seed % hookTemplates.length];
+  const hook = hooks[seed % hooks.length];
 
-  const clean = (s: string) =>
-    s
-      .replace(/\([^)]*\)/g, "")
-      .replace(/\s+/g, " ")
-      .replace(/^(The|A|An)\s+/, (m) => m)
-      .trim();
+  // Facts arrive relevance-ranked. Trim each to one spoken sentence, then keep
+  // only as many as the word budget allows without dropping the payoff.
+  const clean = (raw: string) => {
+    let line = raw.replace(/\s*\([^)]*\)/g, "").replace(/\s+/g, " ").trim();
+    if (line.length > 150) line = line.slice(0, 150);
+    line = line.replace(/[,;:]\s*\w*$/, "");
+    if (!/[.!?]$/.test(line)) line += ".";
+    if (line.split(" ").length > 24) {
+      const cut = line.split(" ").slice(0, 23).join(" ");
+      line = cut.replace(/[,;:]?\s*\w*$/, "") + ".";
+    }
+    return line.charAt(0).toUpperCase() + line.slice(1);
+  };
 
-  const facts = r.facts.map(clean).filter((f) => f.length > 24);
-  const shuffled = facts.slice(0, 3).concat(facts.slice(3, 6).reverse());
-  const connectors = ["Here's the part that matters.", "And it compounds.", "That's the whole mechanism.", "Which changes the decision."];
-
+  const framings = [
+    `The mechanic is simpler than it looks.`,
+    `Here's what actually drives it.`,
+    `The part that matters is this.`,
+  ];
   const beats: string[] = [];
   let used = hook.split(" ").length;
-  for (let i = 0; i < shuffled.length && beats.length < 6; i++) {
-    const fact = shuffled[i];
-    // keep facts conversational: cap at 26 words, keep the strongest clause
-    let line = fact.replace(/\s*\([^)]*\)/g, "");
-    if (line.split(" ").length > 26) {
-      const cut = line.slice(0, 150);
-      line = cut.slice(0, Math.max(cut.lastIndexOf("."), cut.lastIndexOf(","), 100)).trim();
-      if (!/[.!?]$/.test(line)) line += ".";
-    }
-    const words = line.split(" ").length;
-    if (used + words > budget - 22) break;
-    beatPush(line);
+  const framed = framings[seed % framings.length];
+  beats.push(framed);
+  used += framed.split(" ").length;
+
+  const facts = r.facts.map(clean).filter((f) => f.split(" ").length > 3);
+  for (const fact of facts) {
+    const words = fact.split(" ").length;
+    if (beats.length >= 6 || used + words > budget - 20) break;
+    if (beats.includes(fact)) continue;
+    beats.push(fact);
     used += words;
-    if (beats.length === 2 && connectors[1]) beatPush(connectors[1]), (used += 4);
   }
 
-  function beatPush(s: string) {
-    if (s && !beats.includes(s)) beats.push(s);
+  // If research was thin, keep the video honest: one niche-level line instead
+  // of padding with filler.
+  if (beats.length < 3) {
+    beats.push(`${t} rewards the first ten seconds more than the next ten minutes.`);
   }
 
   const payoffs = [
-    `So the move isn't more effort. It's ${angle.toLowerCase().replace(/\.$/, "")}.`,
-    `Once you see the mechanism, the next step stops being obvious — and starts being doable.`,
-    `That's the shift: stop optimising the thing, start changing the input.`,
+    `That's the whole rule — and once you see it in one video, you'll see it in every video.`,
+    `So the fix is not more editing. It's deciding the promise before the footage.`,
+    `That's the shift: win the first three seconds, and the rest gets easier.`,
   ];
   const payoff = payoffs[seed % payoffs.length];
   const ctas = ["Follow for one of these a day.", "Save this before you forget it.", "Follow — tomorrow's is sharper."];
