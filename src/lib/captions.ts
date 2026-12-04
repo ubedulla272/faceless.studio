@@ -168,8 +168,8 @@ ScaledBorderAndShadow: yes
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Head,${base.font},96,${base.color},${base.color},&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,5,3,5,80,80,0,1
-Style: Sub,${base.font},46,&H00E8E8E8,&H00E8E8E8,&H00000000,&H80000000,0,0,0,0,100,100,1,0,1,3,1,5,90,90,120,1
+Style: Head,${base.font},88,${base.color},${base.color},&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,5,3,5,80,80,0,1
+Style: Sub,${base.font},44,&H00E8E8E8,&H00E8E8E8,&H00000000,&H80000000,0,0,0,0,100,100,1,0,1,3,1,5,90,90,0,1
 Style: Kicker,${base.font},38,${base.accent},${base.accent},&H00000000,&H80000000,-1,0,0,0,100,100,4,0,1,2,0,2,80,80,150,1
 
 [Events]
@@ -178,11 +178,11 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
   const lines: string[] = [];
   slides.forEach((s, i) => {
     const t = esc(s.text);
-    lines.push(`Dialogue: 0,${ts(s.start)},${ts(s.end)},Head,,0,0,0,,{\\fad(220,160)\\fscx104\\fscy104\\t(0,260,\\fscx100\\fscy100)}${t}`);
+    lines.push(`Dialogue: 0,${ts(s.start)},${ts(s.end)},Head,,0,0,0,,{\\an5\\pos(540,720)\\q1\\fad(220,160)\\fscx104\\fscy104\\t(0,260,\\fscx100\\fscy100)}${t}`);
     if (s.subtext) {
-      lines.push(`Dialogue: 0,${ts(s.start + 0.12)},${ts(s.end)},Sub,,0,0,0,,{\\fad(260,160)}${esc(s.subtext)}`);
+      lines.push(`Dialogue: 0,${ts(s.start + 0.12)},${ts(s.end)},Sub,,0,0,0,,{\\an5\\pos(540,1010)\\fad(260,160)}${esc(s.subtext)}`);
     }
-    lines.push(`Dialogue: 1,${ts(s.start)},${ts(s.end)},Kicker,,0,0,0,,{\\fad(200,0)}PART ${i + 1}/${String(slides.length).padStart(2, "0")}`);
+    lines.push(`Dialogue: 1,${ts(s.start)},${ts(s.end)},Kicker,,0,0,0,,{\\an2\\pos(540,1800)\\fad(200,0)}PART ${i + 1}/${String(slides.length).padStart(2, "0")}`);
   });
   // progress bar as a 4px accent line at the very bottom
   const pct = (a: number, b: number) => ({ x1: 0, x2: 1080 * (b / total) });
