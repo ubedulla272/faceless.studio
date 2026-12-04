@@ -205,6 +205,77 @@ def creator_scene(t, pal, duration):
 SCENES = {"creator": creator_scene}
 
 
+# ---------------------------------------------------------------- backdrop
+
+_GRID_CACHE = {}
+
+def _lerp(a, b, k):
+    return tuple(int(a[i] + (b[i] - a[i]) * k) for i in range(3))
+
+
+def make_backdrop(pal):
+    """Vertical sky gradient + horizon bloom, built once per palette."""
+    key = tuple(pal["bg"])
+    if key in _GRID_CACHE:
+        return _GRID_CACHE[key]
+    top = pal["bg"]
+    horizon = tuple(min(255, int(c * 2.1 + 12)) for c in pal["bg"])
+    img = Image.new("RGB", (W, H), top)
+    d = ImageDraw.Draw(img)
+    hy = int(H * 0.50)
+    for y in range(hy):
+        k = (y / max(1, hy)) ** 2.2
+        d.line([(0, y), (W, y)], fill=_lerp(top, horizon, k * 0.55))
+    for y in range(hy, H):
+        k = (y - hy) / max(1, H - hy)
+        d.line([(0, y), (W, y)], fill=_lerp(_lerp(top, horizon, 0.55), tuple(int(c * 0.95 + 4) for c in top), k))
+    bloom = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    bd = ImageDraw.Draw(bloom)
+    bd.ellipse([-W * 0.2, hy - H * 0.30, W * 1.2, hy + H * 0.10], fill=pal["accent2"] + (46,))
+    bd.ellipse([W * 0.10, hy - H * 0.20, W * 0.90, hy + H * 0.06], fill=pal["accent"] + (28,))
+    img = Image.alpha_composite(img.convert("RGBA"), bloom.filter(ImageFilter.GaussianBlur(120))).convert("RGB")
+    _GRID_CACHE[key] = img
+    return img
+
+
+def draw_floor(draw, cam, pal):
+    """Receding ground grid: gives the void a floor and a vanishing point."""
+    line = tuple(min(255, int(c * 1.9 + 20)) for c in pal["bg"])
+    gy = -1.95
+    for gx in range(-9, 10):
+        pts = []
+        for gz in (-7.0, -3.0, 0.5, 4.0, 9.0):
+            p, z = cam.project(np.array([[gx, gy, gz]], dtype=np.float32))
+            pts.append((float(p[0][0]), float(p[0][1]), float(z[0])))
+        for i in range(len(pts) - 1):
+            a, b = pts[i], pts[i + 1]
+            if a[2] < 0.6 or b[2] < 0.6:
+                continue
+            alpha = int(96 * max(0.0, min(1.0, 1.35 - a[2] / 9.0)))
+            if alpha <= 3:
+                continue
+            draw.line([(a[0], a[1]), (b[0], b[1])], fill=line + (alpha,), width=2)
+    for gz in range(-7, 10):
+        pts = []
+        for gx in (-9.0, -4.0, 0.0, 4.0, 9.0):
+            p, z = cam.project(np.array([[gx, gy, float(gz)]], dtype=np.float32))
+            pts.append((float(p[0][0]), float(p[0][1]), float(z[0])))
+        for i in range(len(pts) - 1):
+            a, b = pts[i], pts[i + 1]
+            if a[2] < 0.6 or b[2] < 0.6:
+                continue
+            alpha = int(96 * max(0.0, min(1.0, 1.35 - a[2] / 9.0)))
+            if alpha <= 3:
+                continue
+            draw.line([(a[0], a[1]), (b[0], b[1])], fill=line + (alpha,), width=2)
+
+
+def fog(color, depth, pal):
+    """Push far faces toward the sky colour so depth reads instantly."""
+    k = max(0.0, min(0.40, (depth - 3.8) / 16.0))
+    return _lerp(color, pal["bg"], k)
+
+
 def draw_frame(cam, t, pal, scene_fn, duration):
     top, bot = pal["bg"], tuple(max(0, int(c * 0.45)) for c in pal["bg"])
     img = Image.new("RGB", (W, H), top)
@@ -250,7 +321,7 @@ def still(args):
 
 def shade(color, normal, pal):
     lam = max(0.0, float(np.dot(normal, LIGHT)))
-    k = 0.62 + 0.62 * lam
+    k = 0.82 + 0.58 * lam
     return tuple(min(255, max(0, int(c * k))) for c in color)
 
 
@@ -270,16 +341,17 @@ def render(args):
         t = i / max(1, n - 1)
         yaw = math.radians(-14 + 26 * ease(t) + 2.0 * math.sin(t * 4.4))
         pitch = math.radians(17 + 3 * math.sin(t * 2.2))
-        dist = 8.8 - 0.8 * ease(t)
-        cam = Cam(yaw, pitch, dist, target=(0.3, 1.0, -0.45))
+        dist = 6.55 - 0.5 * ease(t)
+        cam = Cam(yaw, pitch, dist, target=(0.28, 1.05, -0.35))
 
-        img = Image.new("RGB", (W, H), pal["bg"])
+        img = make_backdrop(pal).copy()
         draw = ImageDraw.Draw(img, "RGBA")
+        draw_floor(draw, cam, pal)
 
-        # soft light pool under the desk
+        # light pool on the floor, keeps the subject grounded
         glow = Image.new("RGBA", (W, H), (0, 0, 0, 0))
         gd = ImageDraw.Draw(glow)
-        gd.ellipse([W * 0.12, H * 0.56, W * 0.88, H * 0.86], fill=pal["accent"] + (26,))
+        gd.ellipse([W * 0.06, H * 0.52, W * 0.94, H * 0.80], fill=pal["accent"] + (30,))
         img = Image.alpha_composite(img.convert("RGBA"), glow.filter(ImageFilter.GaussianBlur(90))).convert("RGB")
         draw = ImageDraw.Draw(img, "RGBA")
 
@@ -294,7 +366,7 @@ def render(args):
 
         for depth, screen, normal, color, tag in projected:
             poly = [(float(x), float(y)) for x, y in screen]
-            fill = shade(color, normal, pal)
+            fill = fog(shade(color, normal, pal), depth, pal)
             draw.polygon(poly, fill=fill + (255,))
             draw.line(poly + [poly[0]], fill=tuple(int(c * 0.55) for c in fill) + (110,), width=2)
 
@@ -315,7 +387,9 @@ def render(args):
     subprocess.run(
         ["ffmpeg", "-y", "-loglevel", "error", "-framerate", str(fps),
          "-i", os.path.join(tmp, "f%04d.jpg"),
-         "-vf", "format=yuv420p", "-c:v", "libx264", "-preset", "medium",
+         "-vf", "format=yuv420p,eq=gamma=1.10:saturation=1.18:contrast=1.03,"
+                "unsharp=5:5:0.45:5:5:0,vignette=PI/6.8,noise=alls=4:allf=t",
+         "-c:v", "libx264", "-preset", "medium",
          "-crf", "20", "-movflags", "+faststart", args.out],
         check=True,
     )
