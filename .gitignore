@@ -1,0 +1,15 @@
+node_modules
+.next
+.env
+.env.local
+data/*.db
+data/*.db-journal
+public/uploads/*
+!public/uploads/.gitkeep
+public/renders/*
+!public/renders/.gitkeep
+.storage
+*.log
+.DS_Store
+next-env.d.ts
+tsconfig.tsbuildinfo

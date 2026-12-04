@@ -1,0 +1,249 @@
+// Prisma schema for Faceless Studio — SQLite, multi-tenant by userId.
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id            String   @id @default(cuid())
+  email         String   @unique
+  passwordHash  String
+  name          String
+  plan          String   @default("free") // free | creator | studio
+  credits       Int      @default(200)
+  role          String   @default("user") // user | admin
+  stripeCustomerId String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  channels      Channel[]
+  videos        Video[]
+  jobs          Job[]
+  assets        Asset[]
+  connections   PlatformConnection[]
+  schedules     Schedule[]
+  posts         Post[]
+  apiKeys       ApiKey[]
+  creditLedger  CreditTransaction[]
+  invoices      Invoice[]
+  slideshows    Slideshow[]
+}
+
+model ApiKey {
+  id         String    @id @default(cuid())
+  userId     String
+  name       String
+  prefix     String
+  keyHash    String    @unique
+  lastUsedAt DateTime?
+  createdAt  DateTime  @default(now())
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@index([userId])
+}
+
+model Channel {
+  id            String   @id @default(cuid())
+  userId        String
+  name          String
+  handle        String?
+  nicheKey      String   @default("custom")
+  nichePrompt   String
+  stylePreset   String   @default("cinematic")
+  voiceId       String   @default("en-US-AriaNeural")
+  language      String   @default("en-US")
+  captionStyle  String   @default("bold-yellow")
+  musicTrack    String   @default("ambient-focus")
+  targetSeconds Int      @default(35)
+  platforms     String   @default("youtube") // csv
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  videos        Video[]
+  schedules     Schedule[]
+  posts         Post[]
+  slideshows    Slideshow[]
+
+  @@index([userId])
+}
+
+model Video {
+  id          String   @id @default(cuid())
+  userId      String
+  channelId   String
+  title       String
+  topic       String
+  hook        String   @default("")
+  scriptJson  String   @default("{}") // { hook, body[], payoff, fullText, words[] }
+  status      String   @default("draft") // draft | rendering | ready | failed
+  durationSec Float    @default(0)
+  mp4Path     String?
+  thumbPath   String?
+  subtitlesPath String?
+  researchJson String  @default("{}")
+  optionsJson String   @default("{}") // captions/music/broll/effects for studio
+  views       Int      @default(0)
+  likes       Int      @default(0)
+  comments    Int      @default(0)
+  shares      Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  channel     Channel  @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  versions    VideoVersion[]
+  posts       Post[]
+
+  @@index([userId, channelId])
+}
+
+model VideoVersion {
+  id          String   @id @default(cuid())
+  videoId     String
+  number      Int
+  mp4Path     String
+  thumbPath   String?
+  captionsAss String?
+  optionsJson String   @default("{}")
+  durationSec Float    @default(0)
+  createdAt   DateTime @default(now())
+  video       Video    @relation(fields: [videoId], references: [id], onDelete: Cascade)
+  @@index([videoId])
+}
+
+model Job {
+  id          String   @id @default(cuid())
+  userId      String
+  kind        String // generate | rerender | slideshow | publish
+  status      String   @default("queued") // queued | running | done | failed
+  stage       String   @default("queued")
+  progress    Int      @default(0)
+  message     String   @default("")
+  payloadJson String   @default("{}")
+  resultJson  String   @default("{}")
+  error       String?
+  videoId     String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@index([userId, status])
+}
+
+model Asset {
+  id        String @id @default(cuid())
+  userId    String
+  kind      String // image | audio | video | upload
+  path      String
+  url       String
+  source    String @default("bundled") // bundled | pexels | pixabay | upload | generated
+  prompt    String @default("")
+  width     Int    @default(1080)
+  height    Int    @default(1920)
+  createdAt DateTime @default(now())
+  user      User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@index([userId, kind])
+}
+
+model PlatformConnection {
+  id           String   @id @default(cuid())
+  userId       String
+  platform     String // youtube | tiktok | instagram | facebook | threads | linkedin | x
+  handle       String   @default("")
+  mode         String   @default("demo") // oauth | credentials | demo
+  status       String   @default("demo") // connected | demo | error
+  credentialsJson String @default("{}")
+  lastError    String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@unique([userId, platform])
+}
+
+model Schedule {
+  id          String   @id @default(cuid())
+  userId      String
+  channelId   String
+  name        String   @default("Default schedule")
+  daysOfWeek  String   @default("1,2,3,4,5") // 0=Sun..6=Sat
+  timesUtc    String   @default("15:00,20:00")
+  timezone    String   @default("America/New_York")
+  platforms   String   @default("youtube")
+  active      Boolean  @default(true)
+  autoGenerate Boolean @default(false)
+  requireApproval Boolean @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  channel     Channel  @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  posts       Post[]
+  @@index([userId])
+}
+
+model Post {
+  id          String   @id @default(cuid())
+  userId      String
+  channelId   String
+  videoId     String?
+  scheduleId  String?
+  platform    String
+  caption     String   @default("")
+  scheduledAt DateTime
+  status      String   @default("needs_approval") // needs_approval | approved | publishing | posted | failed | skipped
+  externalId  String?
+  externalUrl String?
+  error       String?
+  postedAt    DateTime?
+  metricsJson String   @default("{}") // views, likes, comments, shares
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  channel     Channel  @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  video       Video?   @relation(fields: [videoId], references: [id], onDelete: SetNull)
+  schedule    Schedule? @relation(fields: [scheduleId], references: [id], onDelete: SetNull)
+  @@index([userId, status, scheduledAt])
+}
+
+model CreditTransaction {
+  id           String   @id @default(cuid())
+  userId       String
+  delta        Int
+  reason       String
+  balanceAfter Int
+  createdAt    DateTime @default(now())
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@index([userId])
+}
+
+model Invoice {
+  id          String   @id @default(cuid())
+  userId      String
+  plan        String
+  interval    String   @default("monthly") // monthly | yearly
+  amountCents Int
+  credits     Int
+  status      String   @default("paid")
+  provider    String   @default("mock") // mock | stripe
+  externalId  String?
+  createdAt   DateTime @default(now())
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@index([userId])
+}
+
+model Slideshow {
+  id          String   @id @default(cuid())
+  userId      String
+  channelId   String
+  title       String
+  slidesJson  String   @default("[]") // [{ text, subtext, imagePath, prompt }]
+  status      String   @default("draft") // draft | rendering | ready | failed
+  videoPath   String?
+  createdAt   DateTime @default(now())
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  channel     Channel  @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  @@index([userId])
+}
