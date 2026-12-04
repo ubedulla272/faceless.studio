@@ -16,3 +16,6 @@ tsconfig.tsbuildinfo
 
 # sqlite lives next to the schema (file:./data/...)
 prisma/data/
+
+# downloaded stock footage cache (re-fetched on demand)
+public/footage/clips/

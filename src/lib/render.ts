@@ -344,3 +344,146 @@ export async function renderOver(opts: {
 
   return { videoPath, thumbPath, durationSec: total, width: W, height: H };
 }
+
+export type FootageInput = {
+  workDir: string;
+  /** Real clips (mp4) already copied into workDir by lib/footage. */
+  clips: string[];
+  durationSec: number;
+  voicePath: string;
+  musicPath?: string | null;
+  assPath: string;
+  captionTrack?: string | null;
+  styleKey: StyleKey;
+  effects?: string[];
+  musicVolume?: number;
+  outName?: string;
+  onProgress?: (pct: number, note: string) => void;
+};
+
+/**
+ * Cuts a vertical video out of real stock footage instead of stills.
+ *
+ * Each clip is trimmed, cover-cropped to 1080x1920 and given a slow push so a
+ * still camera never shows; the shots are hard-cut behind short cross-fades and
+ * the narration, captions and music are mixed exactly as in renderVideo. This is
+ * the "looks like a real channel" path: the frames are actual video.
+ */
+export async function renderFootage(input: FootageInput): Promise<RenderOutput> {
+  const {
+    workDir,
+    clips,
+    durationSec,
+    voicePath,
+    musicPath,
+    assPath,
+    captionTrack,
+    styleKey,
+    effects = [],
+    musicVolume = 0.16,
+    outName = "video.mp4",
+    onProgress,
+  } = input;
+
+  if (!clips.length) throw new Error("renderFootage: no clips");
+  const n = clips.length;
+  const fade = 0.22;
+  const total = Math.max(3, durationSec + 0.4);
+  const segDur = (total + (n - 1) * fade) / n;
+
+  for (let i = 0; i < n; i++) {
+    // start a little way into the clip: the first frame of stock is usually the
+    // most generic, and this also avoids the fade-from-black many clips open on
+    const seek = (0.9 + (i % 3) * 0.6).toFixed(2);
+    const vf = [
+      `fps=${FPS}`,
+      `scale=${W}:${H}:force_original_aspect_ratio=increase`,
+      `crop=${W}:${H}`,
+      `zoompan=z='min(zoom+0.00055,1.065)':d=1:s=${W}x${H}:fps=${FPS}`,
+      `tpad=stop_mode=clone:stop_duration=${(segDur + 0.3).toFixed(2)}`,
+      "setsar=1",
+    ].join(",");
+    await run(
+      "ffmpeg",
+      [
+        "-y", "-loglevel", "error",
+        "-ss", seek, "-t", segDur.toFixed(3), "-i", clips[i],
+        "-vf", vf,
+        "-an", "-r", String(FPS),
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
+        `fseg-${i}.mp4`,
+      ],
+      { cwd: workDir, timeout: 240_000 },
+    );
+    onProgress?.(8 + Math.round(((i + 1) / n) * 42), `Cutting shot ${i + 1}/${n}`);
+  }
+
+  onProgress?.(55, "Joining shots, grading, mixing audio");
+  const args: string[] = ["-y", "-loglevel", "error"];
+  for (let i = 0; i < n; i++) args.push("-i", `fseg-${i}.mp4`);
+  args.push("-i", path.resolve(workDir, voicePath));
+  if (musicPath) args.push("-stream_loop", "-1", "-i", path.resolve(workDir, musicPath));
+  if (captionTrack) args.push("-i", path.resolve(workDir, captionTrack));
+
+  const filters: string[] = [];
+  let last = "[0:v]";
+  for (let i = 1; i < n; i++) {
+    const offset = (segDur - fade) * i;
+    const out = i === n - 1 ? "[vx]" : `[v${i}]`;
+    filters.push(`${last}[${i}:v]xfade=transition=fade:duration=${fade}:offset=${offset.toFixed(3)}${out}`);
+    last = `[v${i}]`;
+  }
+  if (n === 1) filters.push(`[0:v]null[vx]`);
+
+  const grade = gradeFor(styleKey, effects);
+  const trackIdx = n + (musicPath ? 2 : 1);
+  if (captionTrack) {
+    filters.push(
+      `[vx]${grade ? grade + "," : ""}format=yuv420p[vbase]`,
+      `[vbase][${trackIdx}:v]overlay=0:0:format=auto,format=yuv420p[vout]`,
+    );
+  } else {
+    filters.push(`[vx]${grade ? grade + "," : ""}ass=${path.basename(assPath)},format=yuv420p[vout]`);
+  }
+
+  const voiceIdx = n;
+  const musicIdx = n + 1;
+  if (musicPath) {
+    filters.push(
+      `[${voiceIdx}:a]aresample=48000,apad,asplit=2[voice][voice2]`,
+      `[${musicIdx}:a]aresample=48000,volume=${musicVolume},afade=t=in:st=0:d=1.2[music]`,
+      `[music][voice]sidechaincompress=threshold=0.035:ratio=7:attack=15:release=380:makeup=1[ducked]`,
+      `[voice2][ducked]amix=inputs=2:duration=first:dropout_transition=0,aformat=sample_rates=48000:channel_layouts=stereo,loudnorm=I=-14:TP=-1.5:LRA=11[aout]`,
+    );
+  } else {
+    filters.push(`[${voiceIdx}:a]aresample=48000,apad,aformat=sample_rates=48000:channel_layouts=stereo,loudnorm=I=-14:TP=-1.5:LRA=11[aout]`);
+  }
+
+  args.push(
+    "-filter_complex", filters.join(";"),
+    "-map", "[vout]", "-map", "[aout]",
+    "-t", total.toFixed(3), "-r", String(FPS),
+    "-c:v", "libx264", "-preset", "medium", "-crf", "19", "-pix_fmt", "yuv420p",
+    "-profile:v", "high", "-level", "4.1",
+    "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
+    "-movflags", "+faststart", outName,
+  );
+  await run("ffmpeg", args, {
+    cwd: workDir,
+    timeout: Math.round(Math.min(2_000_000_000, Math.max(300_000, total * 10_000))),
+    maxBuffer: 1024 * 1024 * 16,
+  });
+  onProgress?.(82, "Video encoded");
+
+  const videoPath = path.join(workDir, outName);
+  const stat = await fs.stat(videoPath);
+  if (stat.size < 40_000) throw new Error("renderFootage: output looks empty");
+
+  const thumbPath = path.join(workDir, "thumb.jpg");
+  await run("ffmpeg", ["-y", "-loglevel", "error", "-ss", "1.2", "-i", outName, "-frames:v", "1", "-vf", "scale=540:-2", thumbPath], {
+    cwd: workDir,
+    timeout: 60_000,
+  }).catch(() => {});
+
+  return { videoPath, thumbPath, durationSec: total, width: W, height: H };
+}

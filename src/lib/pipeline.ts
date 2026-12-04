@@ -6,8 +6,9 @@ import { research, type Research } from "./research";
 import { writeScript, splitSentences, type Script } from "./script";
 import { synthesize, type TTSResult, type Word } from "./tts";
 import { collectBroll, oneImage } from "./broll";
+import { footageFor } from "./footage";
 import { buildAss, buildSlideAss, type CaptionOptions } from "./captions";
-import { renderVideo, renderSlideshow, renderOver } from "./render";
+import { renderVideo, renderSlideshow, renderOver, renderFootage } from "./render";
 import { charge, addCredits } from "./credits";
 import { CREDIT_COST, NICHE_MAP, MUSIC_TRACKS, type StyleKey } from "./presets";
 import { renderMapClip, renderMapStoryboard, resolveMapScene, type MapScene } from "./maps";
@@ -32,7 +33,7 @@ export type VideoOptions = {
   engine?: string;
   fallbackReason?: string;
   wordCount?: number;
-  visual?: "broll" | "map" | "3d";
+  visual?: "broll" | "map" | "3d" | "footage";
   baseVideo?: string;
   mapScene?: MapScene;
   captionTrack?: string;
@@ -199,6 +200,7 @@ export async function runGeneration(jobId: string) {
     const styleKey = (channel.stylePreset as StyleKey) || "cinematic";
 
     let broll: { images: { path: string }[]; provider: string } = { images: [], provider: "map" };
+    let footageClips: string[] | null = null;
     let mapScene: MapScene | undefined;
     let mapClip: string | undefined;
     const is3D = styleKey === "3d";
@@ -223,14 +225,25 @@ export async function runGeneration(jobId: string) {
       mapScene = await resolveMapScene(script.title || payload.topic);
       await stage(jobId, "map", 58, `Map: ${mapScene.tag}`);
     } else {
-      broll = await collectBroll({
-        style: styleKey,
-        queries: script.brollQueries,
-        count: scenes.length,
-        workDir,
-        seed: payload.topic.length + scenes.length,
-      });
-      await stage(jobId, "broll", 55, `${broll.images.length} shots · ${broll.provider}`);
+      // Real footage first: actual 1080p video reads as a real channel, stills
+      // with a slow push read as a slideshow. Falls back to the CC0 plates when
+      // the catalogue or the network is unavailable, so generation never fails.
+      const want = Math.max(4, Math.min(scenes.length, 8));
+      const foot = await footageFor(script.brollQueries, want, workDir).catch(() => []);
+      if (foot.length >= 3) {
+        footageClips = foot.map((f) => f.path);
+        broll = { images: [], provider: "mixkit-1080p" };
+        await stage(jobId, "broll", 55, `${foot.length} live shots · 1080p footage`);
+      } else {
+        broll = await collectBroll({
+          style: styleKey,
+          queries: script.brollQueries,
+          count: scenes.length,
+          workDir,
+          seed: payload.topic.length + scenes.length,
+        });
+        await stage(jobId, "broll", 55, `${broll.images.length} shots · ${broll.provider}`);
+      }
     }
 
     const options = DEFAULT_OPTIONS({
@@ -244,7 +257,7 @@ export async function runGeneration(jobId: string) {
       engine: tts.engine,
       fallbackReason: tts.fallbackReason,
       wordCount: script.wordCount,
-      visual: is3D ? "3d" : isMap ? "map" : "broll",
+      visual: is3D ? "3d" : isMap ? "map" : footageClips ? "footage" : "broll",
       baseVideo: is3D ? "three3d.mp4" : isMap ? (mapClip ? "map-story.mp4" : "map.mp4") : undefined,
       mapScene,
     });
@@ -288,6 +301,19 @@ export async function runGeneration(jobId: string) {
       ? await renderOver({
           workDir,
           baseVideo: mapClip || (await renderMapClip({ workDir, durationSec: duration, scene: mapScene! })).path,
+          durationSec: duration,
+          voicePath: tts.audioPath,
+          musicPath: musicPathFor(options.musicTrack),
+          assPath,
+          captionTrack,
+          styleKey,
+          effects: options.effects,
+          musicVolume: options.musicVolume,
+        })
+      : footageClips
+      ? await renderFootage({
+          workDir,
+          clips: footageClips,
           durationSec: duration,
           voicePath: tts.audioPath,
           musicPath: musicPathFor(options.musicTrack),
