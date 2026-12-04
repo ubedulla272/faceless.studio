@@ -12,6 +12,8 @@ import { charge, addCredits } from "./credits";
 import { CREDIT_COST, NICHE_MAP, MUSIC_TRACKS, type StyleKey } from "./presets";
 import { renderMapClip, renderMapStoryboard, resolveMapScene, type MapScene } from "./maps";
 import { buildDocStoryboard, docScript, indiaChapters, synthesizeDoc, type DocChapter } from "./longform";
+import { render3DClip } from "./lowpoly";
+import { documentaryScript } from "./documentary";
 import { buildCaptionTrack, needsCaptionTrack } from "./caption-track";
 
 export type VideoOptions = {
@@ -30,7 +32,7 @@ export type VideoOptions = {
   engine?: string;
   fallbackReason?: string;
   wordCount?: number;
-  visual?: "broll" | "map";
+  visual?: "broll" | "map" | "3d";
   baseVideo?: string;
   mapScene?: MapScene;
   captionTrack?: string;
@@ -144,6 +146,13 @@ export async function runGeneration(jobId: string) {
     await stage(jobId, "script", 20, docChapters ? `Planning ${docChapters.length} chapters` : "Writing hook, beats and payoff");
     const script = docChapters
       ? (docScript(docChapters) as Script)
+      : channel.nicheKey === "documentary"
+      ? documentaryScript({
+          topic: payload.topic,
+          research: researchResult,
+          language: channel.language,
+          targetSeconds: channel.targetSeconds,
+        })
       : await writeScript({
           topic: payload.topic,
           nicheKey: channel.nicheKey,
@@ -192,7 +201,14 @@ export async function runGeneration(jobId: string) {
     let broll: { images: { path: string }[]; provider: string } = { images: [], provider: "map" };
     let mapScene: MapScene | undefined;
     let mapClip: string | undefined;
-    if (isMap && docChapters && docVoice) {
+    const is3D = styleKey === "3d";
+    let threeClip: string | undefined;
+    if (is3D) {
+      await stage(jobId, "3d", 55, "Building the low-poly 3D scene");
+      const clip = await render3DClip({ workDir, durationSec: duration, tag: channel.name });
+      threeClip = clip.path;
+      await stage(jobId, "3d", 58, "3D scene ready");
+    } else if (isMap && docChapters && docVoice) {
       await stage(jobId, "map", 55, "Drawing the chapter map");
       const board = buildDocStoryboard({ chapters: docChapters, starts: docVoice.starts, durationSec: duration });
       const clip = await renderMapStoryboard({
@@ -228,8 +244,8 @@ export async function runGeneration(jobId: string) {
       engine: tts.engine,
       fallbackReason: tts.fallbackReason,
       wordCount: script.wordCount,
-      visual: isMap ? "map" : "broll",
-      baseVideo: isMap ? (mapClip ? "map-story.mp4" : "map.mp4") : undefined,
+      visual: is3D ? "3d" : isMap ? "map" : "broll",
+      baseVideo: is3D ? "three3d.mp4" : isMap ? (mapClip ? "map-story.mp4" : "map.mp4") : undefined,
       mapScene,
     });
 
@@ -255,7 +271,20 @@ export async function runGeneration(jobId: string) {
     options.captionTrack = captionTrack || undefined;
 
     await stage(jobId, "render", 62, "Rendering 1080x1920 MP4");
-    const out = isMap
+    const out = is3D
+      ? await renderOver({
+          workDir,
+          baseVideo: threeClip!,
+          durationSec: duration,
+          voicePath: tts.audioPath,
+          musicPath: musicPathFor(options.musicTrack),
+          assPath,
+          captionTrack,
+          styleKey,
+          effects: options.effects,
+          musicVolume: options.musicVolume,
+        })
+      : isMap
       ? await renderOver({
           workDir,
           baseVideo: mapClip || (await renderMapClip({ workDir, durationSec: duration, scene: mapScene! })).path,
@@ -383,9 +412,13 @@ export async function runRerender(jobId: string) {
     if (!words.length) throw new Error("Original word timings missing — regenerate the video");
     await stage(jobId, "prepare", 6, `Version ${vNum}`);
 
-    const isMapCut = (prev as VideoOptions & { visual?: string }).visual === "map";
+    const prevVisual = (prev as VideoOptions & { visual?: string }).visual;
+    const is3DCut = prevVisual === "3d";
+    const isMapCut = prevVisual === "map";
     let files: string[] = [];
-    if (isMapCut) {
+    if (is3DCut) {
+      await fs.copyFile(path.join(srcDir, "three3d.mp4"), path.join(workDir, "three3d.mp4"));
+    } else if (isMapCut) {
       // single-scene map shorts write map.mp4; long-form documentaries write
       // map-story.mp4 — reuse whichever the original cut was built from.
       const base = (await fs.readdir(srcDir)).includes("map-story.mp4") ? "map-story.mp4" : "map.mp4";
@@ -430,10 +463,10 @@ export async function runRerender(jobId: string) {
     }
 
     await stage(jobId, "render", 20, "Re-rendering");
-    const out = isMapCut
+    const out = isMapCut || is3DCut
       ? await renderOver({
           workDir,
-          baseVideo: (prev as VideoOptions & { baseVideo?: string }).baseVideo || "map.mp4",
+          baseVideo: is3DCut ? "three3d.mp4" : (prev as VideoOptions & { baseVideo?: string }).baseVideo || "map.mp4",
           durationSec: duration,
           voicePath: path.join(workDir, "voice.mp3"),
           musicPath: musicPathFor(merged.musicTrack),

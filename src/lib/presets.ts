@@ -14,7 +14,7 @@ export type Niche = {
   style: StyleKey;
 };
 
-export type StyleKey = "cinematic" | "minimal" | "neon" | "warm" | "tech" | "luxury" | "gritty" | "soft";
+export type StyleKey = "cinematic" | "minimal" | "neon" | "warm" | "tech" | "luxury" | "gritty" | "soft" | "3d";
 
 export const STYLES: Record<
   StyleKey,
@@ -75,6 +75,14 @@ export const STYLES: Record<
     accent: "#E2583C",
     textColor: "#FFFFFF",
     swatch: "linear-gradient(135deg,#121214,#46423f,#b44632)",
+  },
+  "3d": {
+    name: "Low-poly 3D",
+    blurb: "A real 3D scene renderer: shaded low-poly blocks, orbiting camera",
+    grade: "eq=contrast=1.08:saturation=1.12:brightness=0.01",
+    accent: "#FFC94A",
+    textColor: "#FFFFFF",
+    swatch: "linear-gradient(135deg,#0a1120,#1b2a3f,#ffc94a)",
   },
   soft: {
     name: "Soft",
@@ -429,6 +437,18 @@ export const NICHES: Niche[] = [
     hashtags: ["#geography", "#maps", "#mapanimation", "#didyouknow"],
     voice: "en-GB-RyanNeural",
     style: "tech",
+  },
+  {
+    key: "documentary",
+    name: "Documentary / 3D",
+    emoji: "🎬",
+    blurb: "Mini-docs about real people and moments, in a low-poly 3D world",
+    angle: "Tell the true story in calm documentary narration: dates, numbers, and what it cost.",
+    topics: ["Bhuvan Bam", "The rise of regional YouTube", "How one video changed a career", "The economics of a creator"],
+    broll: ["studio", "microphone", "city at night"],
+    hashtags: ["#documentary", "#3danimation", "#story", "#india"],
+    voice: "hi-IN-MadhurNeural",
+    style: "3d",
   },
   {
     key: "books-ideas",

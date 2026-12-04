@@ -63,6 +63,7 @@ No key? No problem. With `edge-tts` missing, renders fall back to script-aligned
 | Publish tab | same | Multi-platform queueing, caption editing, next-slot or immediate |
 | Slideshow studio | `/app/slideshows/new` | Text + image prompts → narrated carousel with progress bar |
 | Map documentaries (long-form) | `/app/channels/[id]` → generate | 2–8 minute chaptered map video: per-chapter narration, per-chapter camera, chapter cards, progress strip |
+| 3D animation style | `/app/channels/new` → style **Low-poly 3D** | Real software-rendered 3D scene (shaded blocks, orbiting camera) instead of stock plates |
 | Approval queue | `/app/queue` | Approve, edit caption inline, skip, publish now, retry failed |
 | Calendar | `/app/calendar` | Month grid of scheduled + published posts by platform |
 | Analytics | `/app/analytics` | Views/likes/engagement, 14-day chart, per-platform, per-channel |
@@ -100,6 +101,8 @@ src/
     captions.ts   ASS builder: karaoke word highlight, slideshow captions
     broll.ts      Pexels / Pixabay download → bundled CC0 plates
     render.ts     two-pass FFmpeg: Ken Burns clips → xfade + ASS + audio mix
+    lowpoly.ts    low-poly 3D visual (scripts/lowpoly.py)
+    documentary.ts authored documentary shorts + research-driven fallback
     queue.ts      slot solver (timezone-aware), publish, worker tick
     publishers/   YouTube, X, LinkedIn, Meta, Threads, TikTok, Demo
     credits.ts auth.ts config.ts db.ts presets.ts presets
@@ -179,6 +182,26 @@ Set a channel's language to `hi-IN` (or another) and the pipeline switches more 
 - **Captions**: libass on this FFmpeg build does not shape Indic conjuncts (you get dotted circles), so for these languages the captions are rasterised by Pillow/Raqm into a transparent QuickTime clip (`scripts/caption_track.py`) and composited by the renderer. Word timings come from the same TTS boundaries, so they stay in sync, and the ASS file is still written for downloads.
 
 Try: **New channel → Geography & Maps → language Hindi → Generate "सिलीगुड़ी कॉरिडोर"**.
+
+### Low-poly 3D animation
+
+`scripts/lowpoly.py` is a small software 3D renderer, so a "3D animated" video
+needs no Blender, no GPU and no key:
+
+- geometry: boxes, cylinders (with caps), spheres and extruded triangles built in
+  world space;
+- lighting: every face shaded by `normal · light`, edges drawn a shade darker so
+  the low-poly facets read;
+- camera: a perspective camera that orbits and pushes in over the clip, with
+  painter's-algorithm depth sorting (no z-buffer to get wrong);
+- motion: objects pop in with a back-ease, the growth staircase builds bar by bar,
+  a play button floats above it.
+
+Set a channel's visual style to **Low-poly 3D** (niche *Documentary / 3D*) and
+the pipeline renders one continuous 3D clip and lays voice, captions and music
+on top exactly like the map renderer. The authored documentary writer lives in
+`src/lib/documentary.ts`; unknown topics fall back to a calm, research-driven
+narration.
 
 ## Environment variables
 
