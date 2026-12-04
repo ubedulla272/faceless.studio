@@ -14,7 +14,18 @@ import { renderFootage } from "../src/lib/render";
 const TEXT =
   process.argv[2] ||
   "Cities are brightest exactly when the sun leaves. Streetlights come on by the thousand. Shop signs. Office towers. Eight million windows. From the air it looks like decoration. But it is not. Every light in that grid is somebody still working, still moving, still awake.";
-const SCENES = ["city at night", "street lights", "office towers", "aerial city", "night traffic", "people walking at night"];
+const SCENES = [
+  "aerial city at night",
+  "city skyline at night",
+  "street lights and traffic",
+  "people walking on a busy street",
+  "office towers at night",
+  "cars with light trails",
+  "neon signs on a city street",
+  "aerial view of a city at night",
+  "night street in a big city",
+  "city buildings lit up at night",
+];
 
 async function main() {
   const dir = "/tmp/footage-render";
@@ -27,14 +38,14 @@ async function main() {
   console.log("tts:", tts.engine, tts.durationSec.toFixed(2) + "s", tts.words.length, "words");
 
   console.time("footage");
-  const clips = await footageFor(SCENES, 6, dir);
+  const clips = await footageFor(SCENES, 10, dir);
   console.timeEnd("footage");
   console.log("clips:", clips.length, clips.map((c) => `${c.clip.id}:${c.clip.name.slice(0, 40)}`).join(" | "));
   if (clips.length < 3) throw new Error("footage: catalogue returned too few clips");
 
   await fs.copyFile(path.join(process.cwd(), "public", "music", "ambient-focus.mp3"), path.join(dir, "ambient-focus.mp3"));
 
-  const ass = buildAss(tts.words, { styleKey: "bold-yellow" }, tts.durationSec);
+  const ass = buildAss(tts.words, { styleKey: "punch" }, tts.durationSec);
   await fs.writeFile(path.join(dir, "captions.ass"), ass);
 
   console.time("render");

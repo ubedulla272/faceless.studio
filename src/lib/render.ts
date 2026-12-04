@@ -29,6 +29,7 @@ const FPS = 30;
 const W = 1080;
 const H = 1920;
 const FADE = 0.36;
+const FONTS_DIR = path.join(process.cwd(), "public", "fonts");
 
 function gradeFor(styleKey: StyleKey, effects: string[] = []) {
   const parts = [STYLES[styleKey]?.grade || ""];
@@ -139,7 +140,7 @@ export async function renderVideo(input: RenderInput): Promise<RenderOutput> {
       `[vbase][${trackIdx}:v]overlay=0:0:format=auto,format=yuv420p[vout]`,
     );
   } else {
-    filters.push(`[vx]${grade ? grade + "," : ""}ass=${path.basename(assPath)}[vout]`);
+    filters.push(`[vx]${grade ? grade + "," : ""}ass=${path.basename(assPath)}:fontsdir=${FONTS_DIR}[vout]`);
   }
 
   const voiceIdx = n;
@@ -244,7 +245,7 @@ export async function renderSlideshow(opts: {
   }
 
   const grade = gradeFor(styleKey, ["vignette"]);
-  const filters = [`[0:v]${grade ? grade + "," : ""}ass=${path.basename(assPath)}[vout]`];
+  const filters = [`[0:v]${grade ? grade + "," : ""}ass=${path.basename(assPath)}:fontsdir=${FONTS_DIR}[vout]`];
   if (voicePath && musicPath) {
     filters.push(
       `[1:a]aresample=48000,apad,asplit=2[voice][voice2]`,
@@ -311,7 +312,7 @@ export async function renderOver(opts: {
       `[vbase][${trackIdx}:v]overlay=0:0:format=auto,format=yuv420p[vout]`,
     );
   } else {
-    filters.push(`[0:v]fps=${FPS},${grade ? grade + "," : ""}ass=${path.basename(assPath)},format=yuv420p[vout]`);
+    filters.push(`[0:v]fps=${FPS},${grade ? grade + "," : ""}ass=${path.basename(assPath)}:fontsdir=${FONTS_DIR},format=yuv420p[vout]`);
   }
   if (musicPath) {
     filters.push(
@@ -387,7 +388,7 @@ export async function renderFootage(input: FootageInput): Promise<RenderOutput> 
 
   if (!clips.length) throw new Error("renderFootage: no clips");
   const n = clips.length;
-  const fade = 0.22;
+  const fade = 0.16;
   const total = Math.max(3, durationSec + 0.4);
   const segDur = (total + (n - 1) * fade) / n;
 
@@ -399,7 +400,9 @@ export async function renderFootage(input: FootageInput): Promise<RenderOutput> 
       `fps=${FPS}`,
       `scale=${W}:${H}:force_original_aspect_ratio=increase`,
       `crop=${W}:${H}`,
-      `zoompan=z='min(zoom+0.00055,1.065)':d=1:s=${W}x${H}:fps=${FPS}`,
+      i % 2 === 0
+        ? `zoompan=z='min(zoom+0.00062,1.075)':d=1:s=${W}x${H}:fps=${FPS}`
+        : `zoompan=z='if(eq(on,1),1.075,max(zoom-0.00062,1.0))':d=1:s=${W}x${H}:fps=${FPS}`,
       `tpad=stop_mode=clone:stop_duration=${(segDur + 0.3).toFixed(2)}`,
       "setsar=1",
     ].join(",");
@@ -443,7 +446,7 @@ export async function renderFootage(input: FootageInput): Promise<RenderOutput> 
       `[vbase][${trackIdx}:v]overlay=0:0:format=auto,format=yuv420p[vout]`,
     );
   } else {
-    filters.push(`[vx]${grade ? grade + "," : ""}ass=${path.basename(assPath)},format=yuv420p[vout]`);
+    filters.push(`[vx]${grade ? grade + "," : ""}ass=${path.basename(assPath)}:fontsdir=${FONTS_DIR},format=yuv420p[vout]`);
   }
 
   const voiceIdx = n;

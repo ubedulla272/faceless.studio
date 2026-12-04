@@ -521,6 +521,21 @@ export type CaptionStyle = {
 
 export const CAPTION_STYLES: CaptionStyle[] = [
   {
+    key: "punch",
+    name: "Punch",
+    blurb: "Anton caps, hard outline, word pop",
+    font: "Anton",
+    size: 112,
+    color: "&H00FFFFFF",
+    accent: "&H0048D2FF",
+    outline: 9,
+    outlineColor: "&H00000000",
+    shadow: 3,
+    uppercase: true,
+    boxed: false,
+    position: "bottom",
+  },
+  {
     key: "bold-yellow",
     name: "Bold Yellow",
     blurb: "Chunky caps, yellow active word",

@@ -228,7 +228,7 @@ export async function runGeneration(jobId: string) {
       // Real footage first: actual 1080p video reads as a real channel, stills
       // with a slow push read as a slideshow. Falls back to the CC0 plates when
       // the catalogue or the network is unavailable, so generation never fails.
-      const want = Math.max(4, Math.min(scenes.length, 8));
+      const want = Math.max(6, Math.min(14, Math.ceil(duration / 2.3)));
       const foot = await footageFor(script.brollQueries, want, workDir).catch(() => []);
       if (foot.length >= 3) {
         footageClips = foot.map((f) => f.path);

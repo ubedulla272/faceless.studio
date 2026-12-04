@@ -98,8 +98,9 @@ export function buildAss(words: Word[], opts: CaptionOptions, durationSec: numbe
   const maxWords = opts.maxWords ?? 3;
   const perLine = maxWords >= 4 ? 22 : 17;
 
+  const punch = opts.styleKey === "punch";
   const alignment = style.position === "center" ? 5 : 2;
-  const marginV = style.position === "center" ? 0 : style.position === "lower-third" ? 600 : 380;
+  const marginV = style.position === "center" ? 0 : style.position === "lower-third" ? 620 : punch ? 470 : 380;
   const borderStyle = style.boxed ? 3 : 1;
   const back = style.boxed ? "&H99000000" : "&HA0000000";
 
@@ -141,7 +142,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
       const start = wi === 0 ? chunkStart : Math.max(chunkStart, w.start - 0.03);
       const end = wi === chunk.length - 1 ? chunkEnd : Math.min(chunkEnd, chunk[wi + 1].start - 0.03);
       if (end <= start) return;
-      const intro = wi === 0 ? "{\\fad(90,0)}" : "";
+      const intro = wi === 0 ? (punch ? "{\\fad(50,0)\\fscx118\\fscy118\\t(0,110,\\fscx100\\fscy100)}" : "{\\fad(90,0)}") : punch ? "{\\fscx97\\fscy97\\t(0,70,\\fscx100\\fscy100)}" : "";
       lines.push(`Dialogue: 0,${ts(start)},${ts(end)},Cap,,0,0,0,,${intro}${renderChunk(tokens, wi, style, perLine)}`);
     });
   });
