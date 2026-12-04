@@ -103,7 +103,7 @@ export default async function DashboardPage() {
                   <Plus size={15} /> Create channel
                 </Button>
                 <Button href="/app/channels" variant="ghost">
-                  Browse 28 niches
+                  Browse 29 niches
                 </Button>
               </div>
             </div>

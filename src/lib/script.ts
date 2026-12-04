@@ -29,16 +29,17 @@ Rules:
 export function buildLocalScript(niche: Niche | undefined, topic: string, r: Research, targetSeconds: number): Script {
   const budget = Math.round(targetSeconds * WORDS_PER_SECOND);
   const t = topic.replace(/\.$/, "");
-  const tl = t.toLowerCase();
+  // mid-sentence form: "Most people get the Darién Gap..." reads better than "The ..."
+  const tMid = /^The\s/.test(t) ? "the " + t.slice(4) : t;
   const angle = niche?.angle || "Explain the idea clearly and give one thing to do about it.";
 
   const seed = t.split("").reduce((a, c) => a + c.charCodeAt(0), 0);
   const hooks = [
-    `Most people get ${tl} completely backwards.`,
-    `Nobody explains ${tl} like this.`,
-    `Here's what nobody tells you about ${tl}.`,
+    `Most people get ${tMid} completely backwards.`,
+    `Nobody explains ${tMid} like this.`,
+    `Here's what nobody tells you about ${tMid}.`,
     `${t} is not what you think.`,
-    `You've been taught ${tl} wrong.`,
+    `You've probably misunderstood ${tMid}.`,
   ];
   const hook = hooks[seed % hooks.length];
 
@@ -56,11 +57,13 @@ export function buildLocalScript(niche: Niche | undefined, topic: string, r: Res
     return line.charAt(0).toUpperCase() + line.slice(1);
   };
 
-  const framings = [
-    `The mechanic is simpler than it looks.`,
-    `Here's what actually drives it.`,
-    `The part that matters is this.`,
-  ];
+  const FRAMING: Record<string, string[]> = {
+    maps: ["Here's what the map hides.", "This is where the map stops making sense.", "Look at the shape of it."],
+    marketing: ["Here's what actually drives it.", "The mechanic is simpler than it looks."],
+    finance: ["Here's the part that moves the number.", "The mechanism is simpler than it sounds."],
+    stoicism: ["Here's the practice underneath it.", "The idea is older than the problem."],
+  };
+  const framings = FRAMING[niche?.key || ""] || ["Here's what actually drives it.", "The part that matters is this."];
   const beats: string[] = [];
   let used = hook.split(" ").length;
   const framed = framings[seed % framings.length];
@@ -76,16 +79,32 @@ export function buildLocalScript(niche: Niche | undefined, topic: string, r: Res
     used += words;
   }
 
-  // If research was thin, keep the video honest: one niche-level line instead
-  // of padding with filler.
+  // If research was thin, add one niche-level line — never generic filler.
   if (beats.length < 3) {
-    beats.push(`${t} rewards the first ten seconds more than the next ten minutes.`);
+    const PAD: Record<string, string> = {
+      maps: "Nothing about this shape is accidental.",
+      finance: "The number that matters is rarely the one on the poster.",
+      stoicism: "The practice is older than the problem you are solving.",
+    };
+    const pad = PAD[niche?.key || ""] || "";
+    if (pad) beats.push(pad);
   }
 
-  const payoffs = [
-    `That's the whole rule — and once you see it in one video, you'll see it in every video.`,
-    `So the fix is not more editing. It's deciding the promise before the footage.`,
-    `That's the shift: win the first three seconds, and the rest gets easier.`,
+  const PAYOFFS: Record<string, string[]> = {
+    maps: [
+      `That's why the detour exists — the map was never the whole story.`,
+      `Look again and it stops being a gap: it's a decision somebody made.`,
+      `That's the part of ${t} the lines don't show.`,
+    ],
+    marketing: [
+      `That's the whole rule — and once you see it in one video, you'll see it in every video.`,
+      `So the fix is not more editing. It's deciding the promise before the footage.`,
+    ],
+  };
+  const payoffs = PAYOFFS[niche?.key || ""] || [
+    `That's the mechanism behind ${t} — and once you see it, you can't unsee it.`,
+    `Which is why ${t} keeps surprising people who only know the headline.`,
+    `That's the part worth remembering.`,
   ];
   const payoff = payoffs[seed % payoffs.length];
   const ctas = ["Follow for one of these a day.", "Save this before you forget it.", "Follow — tomorrow's is sharper."];

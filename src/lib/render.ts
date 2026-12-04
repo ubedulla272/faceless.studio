@@ -263,3 +263,61 @@ export async function renderSlideshow(opts: {
 
   return { videoPath: path.join(workDir, outName), thumbPath, durationSec: total, width: W, height: H };
 }
+
+/**
+ * Renders captions/music/grade over an existing base clip (used by the map
+ * visual, where the moving footage is drawn by the map renderer rather than
+ * assembled from stills).
+ */
+export async function renderOver(opts: {
+  workDir: string;
+  baseVideo: string;
+  durationSec: number;
+  voicePath: string;
+  musicPath?: string | null;
+  assPath: string;
+  styleKey: StyleKey;
+  effects?: string[];
+  musicVolume?: number;
+  outName?: string;
+}): Promise<RenderOutput> {
+  const { workDir, baseVideo, durationSec, voicePath, musicPath, assPath, styleKey, effects = [], musicVolume = 0.16, outName = "video.mp4" } = opts;
+  const total = Math.max(3, durationSec + 0.9);
+
+  const args: string[] = ["-y", "-loglevel", "error", "-i", path.resolve(workDir, baseVideo)];
+  args.push("-i", path.resolve(workDir, voicePath));
+  if (musicPath) args.push("-stream_loop", "-1", "-i", path.resolve(workDir, musicPath));
+
+  const grade = gradeFor(styleKey, effects);
+  const filters: string[] = [`[0:v]fps=${FPS},${grade ? grade + "," : ""}ass=${path.basename(assPath)},format=yuv420p[vout]`];
+  if (musicPath) {
+    filters.push(
+      `[1:a]aresample=48000,apad,asplit=2[voice][voice2]`,
+      `[2:a]aresample=48000,volume=${musicVolume},afade=t=in:st=0:d=1.2[music]`,
+      `[music][voice]sidechaincompress=threshold=0.035:ratio=7:attack=15:release=380:makeup=1[ducked]`,
+      `[voice2][ducked]amix=inputs=2:duration=first:dropout_transition=0,aformat=sample_rates=48000:channel_layouts=stereo,loudnorm=I=-14:TP=-1.5:LRA=11[aout]`,
+    );
+  } else {
+    filters.push(`[1:a]aresample=48000,apad,aformat=sample_rates=48000:channel_layouts=stereo,loudnorm=I=-14:TP=-1.5:LRA=11[aout]`);
+  }
+
+  args.push(
+    "-filter_complex", filters.join(";"),
+    "-map", "[vout]", "-map", "[aout]",
+    "-t", total.toFixed(3), "-r", String(FPS),
+    "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
+    "-profile:v", "high", "-level", "4.1",
+    "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
+    "-movflags", "+faststart", outName,
+  );
+  await run("ffmpeg", args, { cwd: workDir, timeout: 300_000, maxBuffer: 1024 * 1024 * 16 });
+
+  const videoPath = path.join(workDir, outName);
+  const thumbPath = path.join(workDir, "thumb.jpg");
+  await run("ffmpeg", ["-y", "-loglevel", "error", "-ss", "1.2", "-i", outName, "-frames:v", "1", "-vf", "scale=540:-2", thumbPath], {
+    cwd: workDir,
+    timeout: 60_000,
+  }).catch(() => {});
+
+  return { videoPath, thumbPath, durationSec: total, width: W, height: H };
+}

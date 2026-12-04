@@ -55,7 +55,7 @@ No key? No problem. With `edge-tts` missing, renders fall back to script-aligned
 | Landing / pricing | `/`, `/pricing` | Marketing pages, monthly↔yearly toggle (17% off), plan cards |
 | Auth | `/login`, `/signup` | Self-hosted JWT + bcrypt in httpOnly cookies, no auth vendor |
 | Dashboard | `/app` | Stats, recent renders, queue, pipeline status, credits |
-| Onboarding | `/app/channels/new` | 28 niches, custom prompt, 8 visual styles, 6 caption presets, 32 voices with audio previews, target length, languages |
+| Onboarding | `/app/channels/new` | 29 niches, custom prompt, 8 visual styles, 6 caption presets, 32 voices with audio previews, target length, languages |
 | Channels | `/app/channels/[id]` | Per-channel config, posting schedule editor (days, times, timezone, platforms, approval) |
 | Library | `/app/videos` | Filter by channel/status, real thumbnails |
 | Video + Studio | `/app/videos/[id]` | `<video>` player, caption style/colour/size/words, music bed + level, effects, **real re-render** with version history |
@@ -123,6 +123,18 @@ prisma/schema.prisma  13 models, every row scoped by userId
 Renders take ~40–80s on a 4-core laptop for a 30s video.
 
 ---
+
+
+### Map animation (geography niche)
+
+A `maps` niche renders **real animated maps** instead of stock B-roll:
+
+- Geometry: Natural Earth 1:110m country outlines, public domain, shipped in `assets/geo` (no tile server, no map API, no key).
+- Renderer: `scripts/map_anim.py` draws every frame with Pillow — a camera that eases from a world view into the target region, the focus country outlined in the accent colour, an animated dashed route with end markers, a "no road" cross, a live scale bar and a corner tag.
+- Composition: `renderOver()` lays the graded captions, voiceover and ducked music on top of that clip, so Studio re-renders and scheduling work exactly like a normal video.
+- Scene selection: `src/lib/maps.ts` matches the topic against a gazetteer built from the same GeoJSON, plus hand-tuned set pieces (Darién Gap, Suez, the Berlin Wall) with their own camera, route and label.
+
+Try: **New channel → Geography & Maps → Generate "The Darién Gap"**.
 
 ## Environment variables
 

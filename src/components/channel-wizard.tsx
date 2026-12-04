@@ -134,7 +134,7 @@ export function ChannelWizard() {
             <p className="mt-1 text-[12.5px] text-white/40">Pick a researched niche — it sets the scripting angle, B-roll vocabulary and hashtags.</p>
             <div className="relative mt-4">
               <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-white/30" />
-              <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search 28 niches…" className="pl-9" />
+              <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search 29 niches…" className="pl-9" />
             </div>
             <div className="mt-4 grid max-h-[420px] grid-cols-2 gap-2 overflow-y-auto scroll-thin pr-1 sm:grid-cols-3">
               {filtered.map((n) => (

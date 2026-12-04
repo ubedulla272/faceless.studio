@@ -4,7 +4,7 @@ import { NICHES, PLANS, VOICES } from "@/lib/presets";
 import { providerStatus } from "@/lib/config";
 
 const steps = [
-  { icon: Sparkles, title: "Pick a niche", body: "28 researched presets or your own prompt. Style, voice and caption look are set once per channel." },
+  { icon: Sparkles, title: "Pick a niche", body: "29 researched presets or your own prompt — including animated maps. Style, voice and caption look are set once per channel." },
   { icon: Wand2, title: "It researches + writes", body: "Live Wikipedia, Google Trends and Reddit signals feed a hook / body / payoff script in about 40 seconds." },
   { icon: Film, title: "It renders a real MP4", body: "Neural voiceover, word-timed captions, Ken-Burns B-roll, ducked music, 1080×1920, H.264." },
   { icon: Radio, title: "It posts on schedule", body: "Approve or edit in the queue, then publish to Shorts, Reels, TikTok, Threads, LinkedIn, Facebook and X." },
@@ -76,7 +76,7 @@ export default function LandingPage() {
               </Link>
             </div>
             <div className="mt-8 flex flex-wrap items-center gap-x-6 gap-y-2 text-[12.5px] text-white/35">
-              <span className="flex items-center gap-1.5"><Check size={14} className="text-[#c8f751]" /> 28 niches</span>
+              <span className="flex items-center gap-1.5"><Check size={14} className="text-[#c8f751]" /> 29 niches</span>
               <span className="flex items-center gap-1.5"><Check size={14} className="text-[#c8f751]" /> {VOICES.length} voices · 15 languages</span>
               <span className="flex items-center gap-1.5"><Check size={14} className="text-[#c8f751]" /> 7 publishing adapters</span>
               <span className="flex items-center gap-1.5"><Check size={14} className="text-[#c8f751]" /> REST API + CLI</span>

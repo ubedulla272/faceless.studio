@@ -7,9 +7,10 @@ import { writeScript, splitSentences, type Script } from "./script";
 import { synthesize, type TTSResult, type Word } from "./tts";
 import { collectBroll, oneImage } from "./broll";
 import { buildAss, buildSlideAss, type CaptionOptions } from "./captions";
-import { renderVideo, renderSlideshow } from "./render";
+import { renderVideo, renderSlideshow, renderOver } from "./render";
 import { charge, addCredits } from "./credits";
 import { CREDIT_COST, NICHE_MAP, MUSIC_TRACKS, type StyleKey } from "./presets";
+import { renderMapClip, resolveMapScene, type MapScene } from "./maps";
 
 export type VideoOptions = {
   styleKey: StyleKey;
@@ -27,6 +28,8 @@ export type VideoOptions = {
   engine?: string;
   fallbackReason?: string;
   wordCount?: number;
+  visual?: "broll" | "map";
+  mapScene?: MapScene;
 };
 
 export const DEFAULT_OPTIONS = (over: Partial<VideoOptions> = {}): VideoOptions => ({
@@ -155,14 +158,24 @@ export async function runGeneration(jobId: string) {
 
     const { scenes } = scenePlan(script, duration);
     const styleKey = (channel.stylePreset as StyleKey) || "cinematic";
-    const broll = await collectBroll({
-      style: styleKey,
-      queries: script.brollQueries,
-      count: scenes.length,
-      workDir,
-      seed: payload.topic.length + scenes.length,
-    });
-    await stage(jobId, "broll", 55, `${broll.images.length} shots · ${broll.provider}`);
+    const isMap = channel.nicheKey === "maps";
+
+    let broll: { images: { path: string }[]; provider: string } = { images: [], provider: "map" };
+    let mapScene: MapScene | undefined;
+    if (isMap) {
+      await stage(jobId, "map", 55, "Drawing the map animation");
+      mapScene = await resolveMapScene(script.title || payload.topic);
+      await stage(jobId, "map", 58, `Map: ${mapScene.tag}`);
+    } else {
+      broll = await collectBroll({
+        style: styleKey,
+        queries: script.brollQueries,
+        count: scenes.length,
+        workDir,
+        seed: payload.topic.length + scenes.length,
+      });
+      await stage(jobId, "broll", 55, `${broll.images.length} shots · ${broll.provider}`);
+    }
 
     const options = DEFAULT_OPTIONS({
       styleKey,
@@ -175,6 +188,8 @@ export async function runGeneration(jobId: string) {
       engine: tts.engine,
       fallbackReason: tts.fallbackReason,
       wordCount: script.wordCount,
+      visual: isMap ? "map" : "broll",
+      mapScene,
     });
 
     await stage(jobId, "captions", 58, "Timing captions to the voice");
@@ -182,20 +197,32 @@ export async function runGeneration(jobId: string) {
     await fs.writeFile(assPath, buildAss(tts.words, { styleKey: options.captionStyle } as CaptionOptions, duration), "utf8");
 
     await stage(jobId, "render", 62, "Rendering 1080x1920 MP4");
-    const out = await renderVideo({
-      workDir,
-      images: broll.images.map((i) => i.path),
-      durationSec: duration,
-      voicePath: tts.audioPath,
-      musicPath: musicPathFor(options.musicTrack),
-      assPath,
-      styleKey,
-      effects: options.effects,
-      musicVolume: options.musicVolume,
-      onProgress: (pct, note) => {
-        void stage(jobId, "render", 62 + Math.round(pct * 0.3), note);
-      },
-    });
+    const out = isMap
+      ? await renderOver({
+          workDir,
+          baseVideo: (await renderMapClip({ workDir, durationSec: duration, scene: mapScene! })).path,
+          durationSec: duration,
+          voicePath: tts.audioPath,
+          musicPath: musicPathFor(options.musicTrack),
+          assPath,
+          styleKey,
+          effects: options.effects,
+          musicVolume: options.musicVolume,
+        })
+      : await renderVideo({
+          workDir,
+          images: broll.images.map((i) => i.path),
+          durationSec: duration,
+          voicePath: tts.audioPath,
+          musicPath: musicPathFor(options.musicTrack),
+          assPath,
+          styleKey,
+          effects: options.effects,
+          musicVolume: options.musicVolume,
+          onProgress: (pct, note) => {
+            void stage(jobId, "render", 62 + Math.round(pct * 0.3), note);
+          },
+        });
 
     const mp4Url = publicUrl(out.videoPath);
     const thumbUrl = publicUrl(out.thumbPath);
@@ -296,10 +323,16 @@ export async function runRerender(jobId: string) {
     if (!words.length) throw new Error("Original word timings missing — regenerate the video");
     await stage(jobId, "prepare", 6, `Version ${vNum}`);
 
-    // reuse the B-roll chosen for the original cut
-    const files = (await fs.readdir(srcDir)).filter((f) => /^broll-\d+\.jpg$/.test(f)).sort();
-    if (!files.length) throw new Error("Original B-roll frames missing");
-    for (const f of files) await fs.copyFile(path.join(srcDir, f), path.join(workDir, f));
+    const isMapCut = (prev as VideoOptions & { visual?: string }).visual === "map";
+    let files: string[] = [];
+    if (isMapCut) {
+      await fs.copyFile(path.join(srcDir, "map.mp4"), path.join(workDir, "map.mp4"));
+    } else {
+      // reuse the B-roll chosen for the original cut
+      files = (await fs.readdir(srcDir)).filter((f) => /^broll-\d+\.jpg$/.test(f)).sort();
+      if (!files.length) throw new Error("Original B-roll frames missing");
+      for (const f of files) await fs.copyFile(path.join(srcDir, f), path.join(workDir, f));
+    }
 
     await fs.copyFile(path.join(srcDir, "voice.mp3"), path.join(workDir, "voice.mp3")).catch(() => {});
     const duration = video.durationSec - 0.9;
@@ -319,19 +352,32 @@ export async function runRerender(jobId: string) {
     );
 
     await stage(jobId, "render", 20, "Re-rendering");
-    const out = await renderVideo({
-      workDir,
-      images: files.map((f) => path.join(workDir, f)),
-      durationSec: duration,
-      voicePath: path.join(workDir, "voice.mp3"),
-      musicPath: musicPathFor(merged.musicTrack),
-      assPath,
-      styleKey: merged.styleKey,
-      effects: merged.effects,
-      musicVolume: merged.musicVolume,
-      outName: "video.mp4",
-      onProgress: (p, note) => void stage(jobId, "render", 20 + Math.round(p * 0.6), note),
-    });
+    const out = isMapCut
+      ? await renderOver({
+          workDir,
+          baseVideo: "map.mp4",
+          durationSec: duration,
+          voicePath: path.join(workDir, "voice.mp3"),
+          musicPath: musicPathFor(merged.musicTrack),
+          assPath,
+          styleKey: merged.styleKey,
+          effects: merged.effects,
+          musicVolume: merged.musicVolume,
+          outName: "video.mp4",
+        })
+      : await renderVideo({
+          workDir,
+          images: files.map((f) => path.join(workDir, f)),
+          durationSec: duration,
+          voicePath: path.join(workDir, "voice.mp3"),
+          musicPath: musicPathFor(merged.musicTrack),
+          assPath,
+          styleKey: merged.styleKey,
+          effects: merged.effects,
+          musicVolume: merged.musicVolume,
+          outName: "video.mp4",
+          onProgress: (p, note) => void stage(jobId, "render", 20 + Math.round(p * 0.6), note),
+        });
 
     const mp4Url = publicUrl(out.videoPath);
     const thumbUrl = publicUrl(out.thumbPath);
