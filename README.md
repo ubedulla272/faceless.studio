@@ -136,6 +136,17 @@ A `maps` niche renders **real animated maps** instead of stock B-roll:
 
 Try: **New channel → Geography & Maps → Generate "The Darién Gap"**.
 
+
+### Non-Latin scripts (Hindi, Bengali, Tamil, Arabic, Thai…)
+
+Set a channel's language to `hi-IN` (or another) and the pipeline switches more than the voice:
+
+- **Research** reads the matching Wikipedia edition (e.g. `hi.wikipedia.org`), including Devanagari danda sentence splitting, and skips the English curated pack.
+- **Script** uses a Hindi writer with its own hooks, framing, payoff and CTA built from those Hindi facts — the narration is Hindi, not English read aloud in a Hindi accent.
+- **Captions**: libass on this FFmpeg build does not shape Indic conjuncts (you get dotted circles), so for these languages the captions are rasterised by Pillow/Raqm into a transparent QuickTime clip (`scripts/caption_track.py`) and composited by the renderer. Word timings come from the same TTS boundaries, so they stay in sync, and the ASS file is still written for downloads.
+
+Try: **New channel → Geography & Maps → language Hindi → Generate "सिलीगुड़ी कॉरिडोर"**.
+
 ## Environment variables
 
 Copy `.env.example` → `.env` (setup does this). Every value is optional except the first three.

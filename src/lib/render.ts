@@ -13,6 +13,8 @@ export type RenderInput = {
   voicePath: string;
   musicPath?: string | null;
   assPath: string;
+  /** Optional alpha caption clip (used when libass cannot shape the script). */
+  captionTrack?: string | null;
   styleKey: StyleKey;
   effects?: string[];
   musicVolume?: number;
@@ -67,6 +69,7 @@ export async function renderVideo(input: RenderInput): Promise<RenderOutput> {
     voicePath,
     musicPath,
     assPath,
+    captionTrack,
     styleKey,
     effects = [],
     musicVolume = 0.16,
@@ -116,6 +119,7 @@ export async function renderVideo(input: RenderInput): Promise<RenderOutput> {
   if (musicPath) {
     args.push("-stream_loop", "-1", "-i", path.resolve(workDir, musicPath));
   }
+  if (captionTrack) args.push("-i", path.resolve(workDir, captionTrack));
 
   const filters: string[] = [];
   let last = "[0:v]";
@@ -128,7 +132,15 @@ export async function renderVideo(input: RenderInput): Promise<RenderOutput> {
   if (n === 1) filters.push(`[0:v]null[vx]`);
 
   const grade = gradeFor(styleKey, effects);
-  filters.push(`[vx]${grade ? grade + "," : ""}ass=${path.basename(assPath)}[vout]`);
+  const trackIdx = n + (musicPath ? 2 : 1);
+  if (captionTrack) {
+    filters.push(
+      `[vx]${grade ? grade + "," : ""}format=yuv420p[vbase]`,
+      `[vbase][${trackIdx}:v]overlay=0:0:format=auto,format=yuv420p[vout]`,
+    );
+  } else {
+    filters.push(`[vx]${grade ? grade + "," : ""}ass=${path.basename(assPath)}[vout]`);
+  }
 
   const voiceIdx = n;
   const musicIdx = n + 1;
@@ -276,20 +288,31 @@ export async function renderOver(opts: {
   voicePath: string;
   musicPath?: string | null;
   assPath: string;
+  captionTrack?: string | null;
   styleKey: StyleKey;
   effects?: string[];
   musicVolume?: number;
   outName?: string;
 }): Promise<RenderOutput> {
-  const { workDir, baseVideo, durationSec, voicePath, musicPath, assPath, styleKey, effects = [], musicVolume = 0.16, outName = "video.mp4" } = opts;
+  const { workDir, baseVideo, durationSec, voicePath, musicPath, assPath, captionTrack, styleKey, effects = [], musicVolume = 0.16, outName = "video.mp4" } = opts;
   const total = Math.max(3, durationSec + 0.9);
 
   const args: string[] = ["-y", "-loglevel", "error", "-i", path.resolve(workDir, baseVideo)];
   args.push("-i", path.resolve(workDir, voicePath));
   if (musicPath) args.push("-stream_loop", "-1", "-i", path.resolve(workDir, musicPath));
+  if (captionTrack) args.push("-i", path.resolve(workDir, captionTrack));
 
   const grade = gradeFor(styleKey, effects);
-  const filters: string[] = [`[0:v]fps=${FPS},${grade ? grade + "," : ""}ass=${path.basename(assPath)},format=yuv420p[vout]`];
+  const trackIdx = 2 + (musicPath ? 1 : 0);
+  const filters: string[] = [];
+  if (captionTrack) {
+    filters.push(
+      `[0:v]fps=${FPS},${grade ? grade + "," : ""}format=yuv420p[vbase]`,
+      `[vbase][${trackIdx}:v]overlay=0:0:format=auto,format=yuv420p[vout]`,
+    );
+  } else {
+    filters.push(`[0:v]fps=${FPS},${grade ? grade + "," : ""}ass=${path.basename(assPath)},format=yuv420p[vout]`);
+  }
   if (musicPath) {
     filters.push(
       `[1:a]aresample=48000,apad,asplit=2[voice][voice2]`,

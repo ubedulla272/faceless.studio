@@ -36,7 +36,16 @@ const ALIASES: Record<string, string> = {
 };
 
 /** Hand-tuned scenes for topics whose value is the route, not just the country. */
-const SET_PIECES: { match: RegExp; focus: string; center: [number, number]; span: number; route?: string; label?: string; tag: string }[] = [
+const SET_PIECES: {
+  match: RegExp;
+  focus: string;
+  center: [number, number];
+  span: number;
+  route?: string;
+  label?: string;
+  tag: string;
+  pin?: string;
+}[] = [
   {
     match: /dari[eé]n|pan-?american highway/i,
     focus: "PAN,COL",
@@ -45,6 +54,15 @@ const SET_PIECES: { match: RegExp; focus: string; center: [number, number]; span
     route: "8.98,-79.52:7.2,-77.0",
     label: "100 km missing",
     tag: "Pan-American Highway",
+  },
+  {
+    match: /siliguri|chicken'?s neck|सिलीगुड़ी|चिकन्स नेक/i,
+    focus: "IND",
+    center: [26.55, 88.15],
+    span: 5.0,
+    label: "28 किमी",
+    tag: "सिलीगुड़ी कॉरिडोर",
+    pin: "26.68,88.42",
   },
   {
     match: /suez canal/i,
@@ -82,6 +100,7 @@ const SET_PIECES: { match: RegExp; focus: string; center: [number, number]; span
 
 export type MapScene = {
   focus: string;
+  pin?: string;
   center: [number, number];
   span: number;
   route?: string;
@@ -100,6 +119,7 @@ export async function resolveMapScene(topic: string): Promise<MapScene> {
       route: setPiece.route,
       label: setPiece.label,
       tag: setPiece.tag,
+      pin: setPiece.pin,
     };
   }
 
@@ -142,6 +162,7 @@ export async function renderMapClip(opts: {
     "--tag", opts.scene.tag,
   ];
   if (opts.scene.route) args.push("--route", opts.scene.route);
+  if (opts.scene.pin) args.push("--pin", opts.scene.pin);
   if (opts.scene.label) args.push("--label", opts.scene.label);
   await run(process.env.PYTHON_BIN || "python3", args, { timeout: 300_000, maxBuffer: 1024 * 1024 * 8 });
   return { path: out, durationSec: opts.durationSec };

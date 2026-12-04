@@ -27,12 +27,22 @@ W, H = 1080, 1920
 
 FONT_BOLD = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
 FONT_REG = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
+DEV_BOLD = "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Bold.ttf"
+DEV_REG = "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Regular.ttf"
+
+
+def pick_font(text, size, bold=True):
+    """Devanagari (and other Indic) labels need a font that actually has glyphs."""
+    indic = any(ord(c) > 0x0900 for c in text)
+    if indic and os.path.exists(DEV_BOLD):
+        return ImageFont.truetype(DEV_BOLD if bold else DEV_REG, size)
+    return ImageFont.truetype(FONT_BOLD if bold else FONT_REG, size)
 
 PALETTES = {
-    "atlas": dict(ocean=(8, 16, 26), land=(36, 56, 70), edge=(88, 122, 142),
+    "atlas": dict(ocean=(7, 13, 21), land=(26, 41, 54), edge=(70, 98, 116), focus=(47, 72, 90),
                   grid=(30, 48, 62), accent=(200, 247, 81), text=(244, 248, 252),
                   warn=(255, 104, 84)),
-    "paper": dict(ocean=(242, 240, 234), land=(226, 222, 210), edge=(150, 146, 136),
+    "paper": dict(ocean=(242, 240, 234), land=(222, 217, 204), edge=(150, 146, 136), focus=(206, 198, 180),
                   grid=(210, 206, 196), accent=(200, 60, 40), text=(30, 30, 30),
                   warn=(180, 40, 30)),
 }
@@ -207,9 +217,10 @@ def render(args):
 
     font_path = FONT_BOLD if args.palette == "atlas" else FONT_BOLD
     try:
-        f_tag = ImageFont.truetype(font_path, 34)
-        f_small = ImageFont.truetype(FONT_REG, 26)
-        f_big = ImageFont.truetype(font_path, 46)
+        f_tag = pick_font(args.label or args.tag or "A", 34)
+        f_small = pick_font(args.tag or "A", 26, bold=False)
+        f_big = pick_font(args.tag or "A", 46)
+        f_scale = ImageFont.truetype(FONT_REG, 26)
     except Exception:
         f_tag = f_small = f_big = ImageFont.load_default()
 
@@ -230,10 +241,10 @@ def render(args):
                 continue
             is_focus = c["iso"] in focus
             if is_focus:
-                draw.polygon(poly, fill=pal["land"] + (255,), outline=pal["accent"] + (255,))
+                draw.polygon(poly, fill=pal["focus"] + (255,), outline=pal["accent"] + (255,))
                 draw.line(poly + [poly[0]], fill=pal["accent"] + (255,), width=3)
             else:
-                draw.polygon(poly, fill=pal["land"] + (255,), outline=pal["edge"] + (200,))
+                draw.polygon(poly, fill=pal["land"] + (255,), outline=pal["edge"] + (170,))
 
         # route + markers, revealed from 45% to 88% of the clip
         route_p = smooth((t - 0.45) / 0.43) if route else 0
@@ -266,6 +277,24 @@ def render(args):
                     draw.rounded_rectangle([bx, by, bx + tw + 36, by + 56], radius=12, fill=pal["ocean"] + (235,), outline=pal["warn"] + (255,), width=2)
                     draw.text((bx + 18, by + 10), args.label, font=f_tag, fill=pal["text"] + (255,))
 
+        # pin + label (for scenes that mark one point rather than a route)
+        if args.pin:
+            plat, plon = [float(v) for v in args.pin.split(",")]
+            pp = cam.project(np.array([[plon, plat]], dtype=np.float32))[0]
+            px, py = float(pp[0]), float(pp[1])
+            if 0 <= px <= W and 0 <= py <= H:
+                pulse = 0.5 + 0.5 * math.sin(t * 26)
+                for ring, alpha in ((26, 70), (18, 110), (11, 200)):
+                    draw.ellipse([px - ring, py - ring, px + ring, py + ring], outline=pal["warn"] + (alpha,), width=2)
+                draw.ellipse([px - 7, py - 7, px + 7, py + 7], fill=pal["warn"] + (255,))
+                if args.label and t > 0.55:
+                    tw = draw.textlength(args.label, font=f_tag)
+                    bx = min(W - tw - 60, px + 26)
+                    by = max(60, py - 34)
+                    draw.rounded_rectangle([bx, by, bx + tw + 32, by + 54], radius=12,
+                                           fill=pal["ocean"] + (230,), outline=pal["warn"] + (255,), width=2)
+                    draw.text((bx + 16, by + 9), args.label, font=f_tag, fill=pal["text"] + (255,))
+
         # scale bar bottom-left
         k = cam.ppd()
         target_px = 190
@@ -279,7 +308,7 @@ def render(args):
         draw.line([(bx, by - 8), (bx, by + 8)], fill=pal["text"] + (170,), width=3)
         draw.line([(bx + bar_px, by - 8), (bx + bar_px, by + 8)], fill=pal["text"] + (170,), width=3)
         label = f"{km_nice} km" if km_nice >= 1 else f"{int(km_nice * 1000)} m"
-        draw.text((bx, by - 44), label, font=f_small, fill=pal["text"] + (150,))
+        draw.text((bx, by - 44), label, font=f_scale, fill=pal["text"] + (165,))
 
         # corner tag
         if args.tag:
@@ -314,6 +343,7 @@ def main():
     p.add_argument("--route", default="", help="lat1,lon1:lat2,lon2")
     p.add_argument("--label", default="")
     p.add_argument("--tag", default="")
+    p.add_argument("--pin", default="", help="lat,lon to mark with a labelled pin")
     p.add_argument("--palette", default="atlas", choices=list(PALETTES))
     args = p.parse_args()
     render(args)

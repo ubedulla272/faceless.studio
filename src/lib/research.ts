@@ -51,24 +51,32 @@ const get = async (url: string, headers: Record<string, string> = {}, ms = 6000)
 const STOP = new Set(["the","a","an","of","to","in","on","for","and","or","is","are","why","how","what","that","this","your","you","it","its","with","by","at","from","more","most","than","then","when","who","not","no","do","does","did","be","been","was","were"]);
 
 function contentTokens(text: string): string[] {
+  // Unicode-aware: Devanagari (and other non-Latin) topics must survive.
   return text
+    .normalize("NFC")
     .toLowerCase()
-    .replace(/[^a-z0-9\s-]/g, " ")
+    .replace(/[^\p{L}\p{M}\p{N}\s-]/gu, " ")
     .split(/\s+/)
     .filter((w) => w.length > 2 && !STOP.has(w));
 }
 
-export async function wikipedia(topic: string, nicheHint = ""): Promise<{ title: string; extract: string; url: string; related: string[] } | null> {
+export async function wikipedia(
+  topic: string,
+  nicheHint = "",
+  lang = "en",
+): Promise<{ title: string; extract: string; url: string; related: string[] } | null> {
+  const host = lang.startsWith("hi") ? "hi.wikipedia.org" : "en.wikipedia.org";
   // A niche hint keeps queries like "the 3-second rule" inside the right
   // domain instead of resolving to an unrelated article (e.g. basketball).
-  const query = nicheHint ? `${topic} ${nicheHint}` : topic;
+  // MediaWiki rejects non-NFC text; Devanagari in particular must be normalised.
+  const query = (nicheHint ? `${topic} ${nicheHint}` : topic).normalize("NFC");
   const search = await get(
-    `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(query)}&format=json&srlimit=5&origin=*`,
+    `https://${host}/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(query)}&format=json&srlimit=5&origin=*`,
   );
   const hit = search?.query?.search?.[0];
   const title: string | undefined = hit?.title;
   if (!title) return null;
-  const summary = await get(`https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(title.replace(/ /g, "_"))}`);
+  const summary = await get(`https://${host}/api/rest_v1/page/summary/${encodeURIComponent(title.replace(/ /g, "_"))}`);
   const extract: string = summary?.extract || "";
   const related: string[] = (search?.query?.search || []).slice(1, 5).map((s: { title: string }) => s.title);
   if (!extract) return null;
@@ -83,15 +91,19 @@ export async function wikipedia(topic: string, nicheHint = ""): Promise<{ title:
   return {
     title,
     extract,
-    url: summary?.content_urls?.desktop?.page || `https://en.wikipedia.org/wiki/${encodeURIComponent(title)}`,
+    url: summary?.content_urls?.desktop?.page || `https://${host}/wiki/${encodeURIComponent(title)}`,
     related,
   };
 }
 
 /* ---------------------------------------------------------------- autocomplete */
 
-export async function suggest(topic: string): Promise<string[]> {
-  const data = await get(`https://suggestqueries.google.com/complete/search?client=firefox&q=${encodeURIComponent(topic)}`);
+export async function suggest(topic: string, lang = "en-US"): Promise<string[]> {
+  const hl = lang.split("-")[0] || "en";
+  topic = topic.normalize("NFC");
+  const data = await get(
+    `https://suggestqueries.google.com/complete/search?client=firefox&hl=${hl}&q=${encodeURIComponent(topic)}`,
+  );
   if (Array.isArray(data) && Array.isArray(data[1])) return (data[1] as string[]).slice(0, 8);
   return [];
 }
@@ -357,18 +369,26 @@ const NICHE_HINT: Record<string, string> = {
 function sentences(extract: string): string[] {
   return extract
     .replace(/\s+/g, " ")
-    .split(/(?<=[.!?])\s+(?=[A-Z])/)
+    // Devanagari uses the danda ("।") as a full stop.
+    .split(/(?<=[.!?।])\s+/)
     .map((s) => s.trim())
-    .filter((s) => s.length > 40 && s.length < 260);
+    .filter((s) => s.length > 40 && s.length < 300);
 }
 
-export async function research(topic: string, nicheKey = "custom"): Promise<Research> {
+export async function research(topic: string, nicheKey = "custom", lang = "en-US"): Promise<Research> {
   const nicheName = NICHE_HINT[nicheKey] || "";
-  const [wiki, sugg, tr, rd] = await Promise.all([wikipedia(topic, nicheName), suggest(topic), trends(), reddit(topic)]);
+  const wikiLang = lang.split("-")[0] || "en";
+  const geo = wikiLang === "hi" ? "IN" : "US";
+  const [wiki, sugg, tr, rd] = await Promise.all([
+    wikipedia(topic, wikiLang === "en" ? nicheName : "", wikiLang),
+    suggest(topic, lang),
+    trends(geo),
+    wikiLang === "en" ? reddit(topic) : Promise.resolve(null),
+  ]);
 
   const facts: string[] = [];
   if (wiki) facts.push(...sentences(wiki.extract).slice(0, 4));
-  facts.push(...(CURATED[nicheKey] || []).slice(0, 3));
+  if (wikiLang === "en") facts.push(...(CURATED[nicheKey] || []).slice(0, 3));
   const topicTokens = new Set(contentTokens(topic));
   const scored = [...new Set(facts.map((f) => f.replace(/\[[0-9]+\]/g, "").trim()))].map((f) => {
     const toks = contentTokens(f);
@@ -387,8 +407,10 @@ export async function research(topic: string, nicheKey = "custom"): Promise<Rese
 
   return {
     topic,
-    summary: wiki?.extract || uniqueFacts[0] || `A short explainer about ${topic}.`,
-    facts: uniqueFacts.length ? uniqueFacts : [`${topic} is a topic people keep asking about for a reason.`],
+    summary: wiki?.extract || uniqueFacts[0] || (wikiLang === "hi" ? `${topic} पर एक छोटा वीडियो।` : `A short explainer about ${topic}.`),
+    facts: uniqueFacts.length
+      ? uniqueFacts
+      : [wikiLang === "hi" ? `${topic} एक ऐसा विषय है जिसे समझना ज़रूरी है।` : `${topic} is a topic people keep asking about for a reason.`],
     questions: [...new Set([...sugg, ...(rd?.titles || []).map((t) => t.replace(/^\[.+\]\s*/, ""))])].slice(0, 8),
     related: wiki?.related?.slice(0, 4) || [],
     trendSignal: trendHit

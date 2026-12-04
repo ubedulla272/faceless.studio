@@ -11,6 +11,7 @@ import { renderVideo, renderSlideshow, renderOver } from "./render";
 import { charge, addCredits } from "./credits";
 import { CREDIT_COST, NICHE_MAP, MUSIC_TRACKS, type StyleKey } from "./presets";
 import { renderMapClip, resolveMapScene, type MapScene } from "./maps";
+import { buildCaptionTrack, needsCaptionTrack } from "./caption-track";
 
 export type VideoOptions = {
   styleKey: StyleKey;
@@ -30,6 +31,7 @@ export type VideoOptions = {
   wordCount?: number;
   visual?: "broll" | "map";
   mapScene?: MapScene;
+  captionTrack?: string;
 };
 
 export const DEFAULT_OPTIONS = (over: Partial<VideoOptions> = {}): VideoOptions => ({
@@ -129,7 +131,7 @@ export async function runGeneration(jobId: string) {
   try {
     await stage(jobId, "research", 5, `Researching "${payload.topic}"`);
 
-    const researchResult: Research = await research(payload.topic, channel.nicheKey);
+    const researchResult: Research = await research(payload.topic, channel.nicheKey, channel.language);
     await stage(jobId, "research", 15, `${researchResult.facts.length} facts from ${researchResult.providers.length || 0} live sources`);
 
     await stage(jobId, "script", 20, "Writing hook, beats and payoff");
@@ -194,7 +196,24 @@ export async function runGeneration(jobId: string) {
 
     await stage(jobId, "captions", 58, "Timing captions to the voice");
     const assPath = path.join(workDir, "captions.ass");
-    await fs.writeFile(assPath, buildAss(tts.words, { styleKey: options.captionStyle } as CaptionOptions, duration), "utf8");
+    let captionTrack: string | null = null;
+    if (needsCaptionTrack(channel.language)) {
+      await stage(jobId, "captions", 59, "Shaping captions for the script");
+      captionTrack = await buildCaptionTrack({
+        workDir,
+        words: tts.words,
+        durationSec: duration,
+        styleKey: options.captionStyle,
+        language: channel.language,
+      });
+    }
+    // ASS is still produced: it is the seekable subtitle file and the fallback.
+    await fs.writeFile(
+      assPath,
+      buildAss(tts.words, { styleKey: options.captionStyle } as CaptionOptions, duration),
+      "utf8",
+    );
+    options.captionTrack = captionTrack || undefined;
 
     await stage(jobId, "render", 62, "Rendering 1080x1920 MP4");
     const out = isMap
@@ -205,6 +224,7 @@ export async function runGeneration(jobId: string) {
           voicePath: tts.audioPath,
           musicPath: musicPathFor(options.musicTrack),
           assPath,
+          captionTrack,
           styleKey,
           effects: options.effects,
           musicVolume: options.musicVolume,
@@ -216,6 +236,7 @@ export async function runGeneration(jobId: string) {
           voicePath: tts.audioPath,
           musicPath: musicPathFor(options.musicTrack),
           assPath,
+          captionTrack,
           styleKey,
           effects: options.effects,
           musicVolume: options.musicVolume,
@@ -307,7 +328,7 @@ export async function createRerenderJob(opts: { userId: string; videoId: string;
 export async function runRerender(jobId: string) {
   const job = await prisma.job.findUniqueOrThrow({ where: { id: jobId } });
   const { videoId, options: patch } = parseJson<{ videoId: string; options: Partial<VideoOptions> }>(job.payloadJson, { videoId: "", options: {} });
-  const video = await prisma.video.findUniqueOrThrow({ where: { id: videoId }, include: { versions: true } });
+  const video = await prisma.video.findUniqueOrThrow({ where: { id: videoId }, include: { versions: true, channel: true } });
   const script = parseJson<Script>(video.scriptJson, {} as Script);
   const prev = parseJson<VideoOptions & { words?: Word[] }>(video.optionsJson, { words: [] } as never);
   const merged: VideoOptions = { ...DEFAULT_OPTIONS(prev as Partial<VideoOptions>), ...patch };
@@ -350,6 +371,20 @@ export async function runRerender(jobId: string) {
       } as CaptionOptions, duration),
       "utf8",
     );
+    let captionTrack: string | null = null;
+    if ((prev as VideoOptions).captionTrack) {
+      captionTrack = await buildCaptionTrack({
+        workDir,
+        words,
+        durationSec: duration,
+        styleKey: merged.captionStyle,
+        language: video.channel.language,
+        accentHex: merged.captionAccent,
+        textHex: merged.captionText,
+        fontScale: merged.fontScale,
+      });
+      merged.captionTrack = captionTrack;
+    }
 
     await stage(jobId, "render", 20, "Re-rendering");
     const out = isMapCut
@@ -360,6 +395,7 @@ export async function runRerender(jobId: string) {
           voicePath: path.join(workDir, "voice.mp3"),
           musicPath: musicPathFor(merged.musicTrack),
           assPath,
+          captionTrack,
           styleKey: merged.styleKey,
           effects: merged.effects,
           musicVolume: merged.musicVolume,
@@ -372,6 +408,7 @@ export async function runRerender(jobId: string) {
           voicePath: path.join(workDir, "voice.mp3"),
           musicPath: musicPathFor(merged.musicTrack),
           assPath,
+          captionTrack,
           styleKey: merged.styleKey,
           effects: merged.effects,
           musicVolume: merged.musicVolume,

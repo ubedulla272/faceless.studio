@@ -7,6 +7,8 @@ export type CaptionOptions = {
   textHex?: string;
   maxWords?: number;
   fontScale?: number;
+  /** Overrides the preset font — needed for non-Latin scripts. */
+  font?: string;
 };
 
 /** #RRGGBB -> ASS &HAABBGGRR (alpha 00 = opaque) */
@@ -88,6 +90,7 @@ export function buildAss(words: Word[], opts: CaptionOptions, durationSec: numbe
   const base: CaptionStyle = CAPTION_MAP[opts.styleKey] || CAPTION_MAP["bold-yellow"];
   const style: CaptionStyle = {
     ...base,
+    font: opts.font || base.font,
     color: opts.textHex ? assColor(opts.textHex) : base.color,
     accent: opts.accentHex ? assColor(opts.accentHex) : base.accent,
     size: Math.round(base.size * (opts.fontScale ?? 1)),
@@ -116,6 +119,8 @@ Style: Cap,${style.font},${style.size},${style.color},${style.color},${style.out
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 `;
 
+  // Devanagari and other Indic scripts have no case; keep the authored form.
+  const upper = style.uppercase && /^[\x00-\x7F\s]*$/.test(words.map((w) => w.w).join(" "));
   const chunks = chunkWords(
     words.filter((w) => w.w.trim()),
     maxWords,
@@ -130,7 +135,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
       durationSec + 0.4,
       nextChunk?.[0]?.start ? nextChunk[0].start - 0.02 : chunk[chunk.length - 1].end + 0.45,
     );
-    const tokens = chunk.map((w) => esc(style.uppercase ? w.w.toUpperCase() : w.w));
+    const tokens = chunk.map((w) => esc(upper ? w.w.toUpperCase() : w.w));
 
     chunk.forEach((w, wi) => {
       const start = wi === 0 ? chunkStart : Math.max(chunkStart, w.start - 0.03);
